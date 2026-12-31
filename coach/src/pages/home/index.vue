@@ -3,6 +3,8 @@ import { ref, computed } from 'vue'
 import { useMobile, date, hm, ms, stamp, pic, slots, sub, toast, ask } from '../../../../shared/mobile'
 const { s, error, tab, day, dates, lessons, panel, memo, send, nav, boot, reload, bind, clock } =
   useMobile('coach')
+const unified = import.meta.env.VITE_UNIFIED === 'true'
+const enterStudent = () => uni.reLaunch({ url: '/pages/home/index?family=1' })
 const tabs = ['工作台', '点名', '反馈', '待办'],
   icons = ['LayoutGrid', 'ClipboardList', 'MessageSquareText', 'ListChecks']
 const current = ref(null),
@@ -94,13 +96,15 @@ async function publish(flag) {
 <template>
   <view class="screen">
     <view class="line brand"
-      ><view class="flex"><image src="/static/mark.svg" />进化空间 <text class="sub">教练工作台</text></view
-      ><view v-if="s" class="flex"
-        ><text v-if="s.demo" class="time tap" @click="clock">模拟 {{ hm(s.now) }}</text
-        ><image class="ic tap" src="/static/RefreshCw.svg" @click="reload" /></view
+      ><view class="flex"
+        ><image src="/static/mark.svg" />进化空间 <text v-if="!unified" class="sub">教练工作台</text></view
+      ><view v-if="s || unified" class="flex"
+        ><text v-if="unified" class="link" @click="enterStudent">学员入口</text
+        ><text v-if="s && s.demo" class="time tap" @click="clock">模拟 {{ hm(s.now) }}</text
+        ><image v-if="s" class="ic tap" src="/static/RefreshCw.svg" @click="reload" /></view
     ></view>
     <view v-if="error" class="page-error" @click="boot()">{{ error }} · 重试</view>
-    <view v-if="error" class="button" @click="bind">输入绑定码</view>
+    <view v-if="error" class="button" @click="bind">输入教练绑定码</view>
     <template v-if="s">
       <template v-if="tab === 0">
         <view class="line" @click="swap"

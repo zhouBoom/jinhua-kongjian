@@ -1,10 +1,50 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { onLoad, onShareAppMessage, onShareTimeline } from '@dcloudio/uni-app'
+import { ref, computed, watch } from 'vue'
 import { useMobile, date, hm, ms, stamp, left, pic, slots, sub, toast, ask } from '../../../../shared/mobile'
-const { s, error, tab, day, dates, lessons, panel, memo, send, nav, kid, boot, reload, bind, clock } =
+const { s, error, tab, day, dates, lessons, panel, memo, send, nav, kid, boot, reload, bind, clock, phone, quickLogin, coachAccess, unbound, familyOnly, call } =
   useMobile('student')
 const unified = import.meta.env.VITE_UNIFIED === 'true'
-const enterCoach = () => uni.navigateTo({ url: '/pages/coach/index' })
+const enterCoach = () => uni.reLaunch({ url: '/pages/coach/index' })
+onLoad((options) => {
+  familyOnly.value = options?.family === '1'
+  // #ifdef MP-WEIXIN
+  wx.hideShareMenu({menus:['shareAppMessage','shareTimeline']})
+  // #endif
+})
+const shareCode = ref(''), qr = ref(''), generating = ref(false)
+watch(kid, async (id) => {
+  shareCode.value = qr.value = ''
+  if (!unified || !id) return
+  // #ifdef MP-WEIXIN
+  wx.hideShareMenu({menus:['shareAppMessage','shareTimeline']})
+  try {
+    const data = await call('referral',{kid:id})
+    if (kid.value !== id) return
+    shareCode.value = data.code
+    wx.showShareMenu({menus:['shareAppMessage','shareTimeline']})
+  } catch { toast('推荐信息未加载，请在我的小程序码中重试') }
+  // #endif
+})
+const shareTitle = '进化空间 · 一起来体验少儿跑酷'
+const shareQuery = () => shareCode.value ? 'ref=' + shareCode.value : ''
+onShareAppMessage(() => ({ title:shareTitle,path:'/pages/home/index?' + shareQuery() }))
+onShareTimeline(() => ({ title:shareTitle,query:shareQuery() }))
+async function showCode() {
+  if (generating.value) return
+  generating.value = true
+  const id = kid.value
+  try {
+    const data = await call('referral',{kid:id,qr:true})
+    if (kid.value !== id) return
+    shareCode.value = data.code
+    // #ifdef MP-WEIXIN
+    wx.showShareMenu({menus:['shareAppMessage','shareTimeline']})
+    // #endif
+    qr.value = data.image || ''
+    open('我的小程序码')
+  } catch(e) { toast(e.message) } finally { generating.value=false }
+}
 const tabs = ['首页', '约课', '预约', '成长', '我的'],
   icons = ['House', 'CalendarDays', 'TicketCheck', 'TrendingUp', 'UserRound']
 const shortcuts = [
@@ -14,8 +54,17 @@ const shortcuts = [
   ['场馆指引', 'MapPin'],
 ]
 const who = computed(() => s.value.children.find((x) => x.id === s.value.kid))
-const card = computed(() => s.value.cards.find((x) => x.ends >= s.value.today) || s.value.cards.at(-1))
-const product = (sku) => s.value.products.find((p) => p.id === sku)
+const card = computed(() => {
+  const cards = s.value.cards
+  const session = panel.value === '课程详情' ? l.value : null
+  const when = session ? date(session.starts) : s.value.today
+  const available = cards.filter(x => x.begins <= when && x.ends >= when &&
+    !(x.pause_start && x.pause_start <= when && when <= x.pause_end) &&
+    (!session || x.sku !== 'week' || session.trial))
+  return (session?.weekday && available.find(x => x.w > 0)) || available.find(x => x.u > 0)
+    || available.find(x => x.w > 0) || cards.find(x => x.ends >= when) || cards.at(-1)
+})
+const product = (sku) => sku !== 'gift' ? s.value.products.find((p) => p.id === sku) : {name:'推荐赠课'}
 const club = ref('两馆'),
   match = ref(true),
   selected = ref(0),
@@ -166,12 +215,18 @@ function moving(){
     <view class="line brand"
       ><view class="flex"><image src="/static/mark.svg" />进化空间</view
       ><view v-if="s || unified" class="flex"
-        ><text v-if="unified" class="link" @click="enterCoach">教练入口</text
+        ><text v-if="unified && coachAccess" class="link" @click="enterCoach">教练工作台</text
         ><text v-if="s && s.demo" class="time" @click="clock">模拟 {{ hm(s.now) }}</text
-        ><image class="tap" src="/static/RefreshCw.svg" @click="reload" /></view
+        ><image v-if="s" class="tap" src="/static/RefreshCw.svg" @click="reload" /></view
     ></view>
     <view v-if="error" class="page-error" @click="boot()">{{ error }} · 点击重试</view>
-    <view v-if="error" class="button" @click="bind">输入绑定码</view>
+    <view v-if="unbound || (error && !s)" class="card">
+      <view class="title">欢迎来到进化空间</view>
+      <view class="tip">首次到馆请向馆长领取绑定码。家长绑定孩子后即可查看课表和约课。</view>
+      <button v-if="unified && phone" class="button" open-type="getPhoneNumber" @getphonenumber="quickLogin">微信手机号快捷登录</button>
+      <view class="button ghost" @click="bind">输入绑定码</view>
+      <view v-if="unified && phone" class="sub">经你同意，用微信验证的手机号核对教练身份。家长也可直接使用绑定码。</view>
+    </view>
     <template v-if="s">
       <view class="line"
         ><view class="flex tap" @click="open('切换学员')"
@@ -335,6 +390,11 @@ function moving(){
         <view class="tip">成长记录仅对绑定本学员的家庭开放。</view></template
       >
       <template v-if="tab === 4">
+        <view v-if="unified" class="card">
+          <view class="item" @click="showCode">{{ generating ? '正在生成…' : '我的小程序码' }}<text>›</text></view>
+          <view class="sub">本月推荐赠课 {{ s.rewards.n }} / 4 次 · 周内可用</view>
+          <button v-if="phone && !coachAccess" class="button ghost" open-type="getPhoneNumber" @getphonenumber="quickLogin">验证教练手机号</button>
+        </view>
         <view class="heading line"
           >我的课程卡<text class="link" @click="open('购买课程')">购买 / 续费 ›</text></view
         >
@@ -372,7 +432,7 @@ function moving(){
             class="item"
             @click="open(t)"
             >{{ t }}<text>›</text></view
-          ><view v-if="card" class="item" @click="ticket('病假暂停')">病假暂停<text>›</text></view
+          ><view v-if="card && card.sku !== 'gift'" class="item" @click="ticket('病假暂停')">病假暂停<text>›</text></view
           ><view class="item" @click="ticket('申诉')">出勤申诉<text>›</text></view></view
         ></template
       >
@@ -387,6 +447,13 @@ function moving(){
             >{{ panel === '提交申请' ? issue : panel
             }}<image src="/static/X.svg" class="ic tap" @click="panel = ''"
           /></view>
+          <template v-if="panel === '我的小程序码'">
+            <view class="heading">进化空间 · 少儿跑酷</view>
+            <image v-if="qr" :src="qr" mode="aspectFit" style="width:100%;height:240px" show-menu-by-longpress />
+            <view v-else class="tip">本机演示不生成微信小程序码</view>
+            <view class="sub">新家庭扫码进入进化空间，绑定时保留首次推荐记录。</view>
+            <button v-if="qr && shareCode" class="button" open-type="share">发送给朋友</button>
+          </template>
           <template v-if="panel === '课程详情' && l">
             <view class="card"
               ><view class="bold">{{ l.level }}班 · {{ l.topic }}</view

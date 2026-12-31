@@ -15,9 +15,16 @@ try {
   pages.pages.push({ path: 'pages/coach/index', style: { navigationBarTitleText: '进化空间' } })
   writeFileSync(dir + '/pages.json', JSON.stringify(pages))
   const manifest = JSON.parse(read(dir + '/manifest.json'))
-  if (process.env.WX_APPID) {
-    if (!/^https:\/\//.test(process.env.VITE_API_URL || '')) throw Error('正式包须指定 HTTPS API 地址')
-    manifest['mp-weixin'].appid = process.env.WX_APPID
+  const { WX_APPID, VITE_WX_ENV, VITE_WX_SERVICE, VITE_API_URL } = process.env
+  if (WX_APPID || VITE_WX_ENV || VITE_WX_SERVICE || VITE_API_URL) {
+    if (!/^wx[0-9a-f]{16}$/i.test(WX_APPID || '')) throw Error('请设置正确的小程序 WX_APPID')
+    if (VITE_WX_ENV || VITE_WX_SERVICE) {
+      if (VITE_API_URL || !/^[\w-]+$/.test(VITE_WX_ENV || '') || !/^[\w-]+$/.test(VITE_WX_SERVICE || ''))
+        throw Error('云托管模式请同时指定环境 ID 和服务名，并清空 VITE_API_URL')
+    } else if (!/^https:\/\/[a-z0-9.-]+(:\d+)?$/i.test(VITE_API_URL || '')) {
+      throw Error('正式包须指定云环境和服务名或 HTTPS API 地址')
+    }
+    manifest['mp-weixin'].appid = WX_APPID
   }
   writeFileSync(dir + '/manifest.json', JSON.stringify(manifest))
   execFileSync('npm', ['run', 'mp', '-w', 'student'], {
@@ -25,7 +32,7 @@ try {
     stdio: 'inherit',
   })
   const pagesBuilt = JSON.parse(read(output + '/app.json')).pages
-  if (pagesBuilt.length !== 2) throw Error('微信双入口未生成')
+  if (pagesBuilt.join(',') !== 'pages/home/index,pages/coach/index') throw Error('微信双入口未生成')
 } finally {
   rmSync(dir, { recursive: true, force: true })
 }

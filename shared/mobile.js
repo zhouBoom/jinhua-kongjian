@@ -20,18 +20,25 @@ export const ask = (title, content) =>
     }),
   )
 export function useMobile(role) {
-  let token = '',
+  let disposed = false,
+    token = '',
     seq = 0,
     timer,
     persona,
     root = import.meta.env.VITE_API_URL || ''
   // #ifdef MP-WEIXIN
-  if (!root) {
+  const env = import.meta.env.VITE_WX_ENV
+  const service = import.meta.env.VITE_WX_SERVICE
+  if (!root && !env) {
     if (uni.getAccountInfoSync().miniProgram.envVersion === 'release')
       throw Error('发布版缺少 HTTPS API 地址')
     root = 'http://127.0.0.1:3188'
   }
   // #endif
+  const phone = ref(false),
+    coachAccess = ref(false),
+    unbound = ref(false),
+    familyOnly = ref(false)
   const s = ref(null),
     error = ref(''),
     tab = ref(0),
@@ -48,17 +55,44 @@ export function useMobile(role) {
   )
   const lessons = computed(() => s.value?.lessons || [])
   function call(path, data, key) {
+    const route = '/api/' + path
+    const method = data ? 'POST' : 'GET'
+    const header = {
+      ...(token ? { Authorization: 'Bearer ' + token } : {}),
+      ...(key ? { 'Idempotency-Key': key } : {}),
+      ...(data ? { 'Content-Type': 'application/json' } : {}),
+    }
+    function result(r) {
+      if (r.statusCode !== 200) throw Error(r.data?.error || '服务异常')
+      return r.data
+    }
+    // #ifdef MP-WEIXIN
+    if (env) {
+      if (!wx.cloud?.callContainer) return Promise.reject(Error('请升级微信后重试'))
+      return wx.cloud
+        .callContainer({
+          config: { env },
+          path: route,
+          method,
+          header: { ...header, 'X-WX-SERVICE': service },
+          ...(data ? { data } : {}),
+        })
+        .then(result, () => {
+          throw Error('云服务暂时无法连接，请稍后重试')
+        })
+    }
+    // #endif
     return new Promise((resolve, reject) =>
       uni.request({
-        url: root + '/api/' + path,
-        method: data ? 'POST' : 'GET',
+        url: root + route,
+        method,
         data,
         timeout: 12000,
-        header: { Authorization: 'Bearer ' + token, ...(key ? { 'Idempotency-Key': key } : {}) },
-        success: (r) => (r.statusCode === 200 ? resolve(r.data) : reject(Error(r.data?.error || '服务异常'))),
+        header,
+        success: resolve,
         fail: () => reject(Error('网络不可用，请检查服务地址')),
       }),
-    )
+    ).then(result)
   }
   async function load() {
     let i = ++seq
@@ -69,15 +103,30 @@ export function useMobile(role) {
     day.value ||= data.today
     error.value = ''
   }
-  async function boot(p, invite) {
+  function quickLogin(event) {
+    const code = event.detail?.code
+    if (!code) return toast('未授权手机号，可使用绑定码')
+    boot(undefined, undefined, code)
+  }
+  let authenticating = false
+  async function boot(p, invite, phoneCode) {
+    if (authenticating || disposed) return
+    authenticating = true
+    unbound.value = false
     clearInterval(timer)
+    token = ''
+    seq++
     persona = p
     error.value = ''
     s.value = null
     panel.value = ''
     tab.value = 0
     try {
-      const { demo } = await call('config')
+      const config = await call('config')
+      const { demo } = config
+      phone.value = !!config.phone
+      const auto = !demo && role === 'student' && import.meta.env.VITE_UNIFIED === 'true'
+      coachAccess.value = demo
       let code
       if (!demo) {
         // #ifdef MP-WEIXIN
@@ -85,13 +134,45 @@ export function useMobile(role) {
         // #endif
         if (!code) throw Error('请通过微信登录进化空间')
       }
-      token = (await call('login', { role, persona, code, invite })).token
+      const ref = auto ? uni.getStorageSync('jh-ref') : undefined
+      const login = await call('login', {
+        role: auto ? 'auto' : role,
+        persona,
+        code,
+        invite,
+        phoneCode,
+        ref,
+        familyOnly: familyOnly.value && !phoneCode,
+      })
+      if (ref && uni.getStorageSync('jh-ref') === ref) uni.removeStorageSync('jh-ref')
+      if (disposed) return
+      if (auto && login.role === 'coach') return uni.reLaunch({ url: '/pages/coach/index' })
+      coachAccess.value = demo || !!login.hasCoach
+      if (login.needsBinding) {
+        if (phoneCode) {
+          toast('已进入学员端，请使用绑定码关联孩子')
+          phone.value = false
+        }
+        unbound.value = true
+        return
+      }
+      token = login.token
       await load()
+      if (disposed) return
       timer = setInterval(() => {
-        if (!busy.value && !panel.value) load().catch((e) => (error.value = e.message))
+        if (!busy.value && !panel.value)
+          load().catch((e) => {
+            if (e.message === '登录已过期') {
+              clearInterval(timer)
+              s.value = null
+            }
+            error.value = e.message
+          })
       }, 5000)
     } catch (e) {
       error.value = e.message
+    } finally {
+      authenticating = false
     }
   }
   async function send(action, msg = '已更新', stay = false) {
@@ -149,10 +230,27 @@ export function useMobile(role) {
       success: (r) => send({ op: 'clock', time: times.slice(-6)[r.tapIndex] }, '已同步模拟时间'),
     })
   }
-  onMounted(() => boot())
-  onUnmounted(() => clearInterval(timer))
+  const scan = () => {
+    if (unbound.value) boot()
+  }
+  onMounted(() => {
+    if (role === 'student') uni.$on('jh-scan', scan)
+    boot()
+  })
+  onUnmounted(() => {
+    if (role === 'student') uni.$off('jh-scan', scan)
+    disposed = true
+    clearInterval(timer)
+    seq++
+  })
   return {
     s,
+    phone,
+    coachAccess,
+    familyOnly,
+    unbound,
+    quickLogin,
+    call,
     error,
     tab,
     day,

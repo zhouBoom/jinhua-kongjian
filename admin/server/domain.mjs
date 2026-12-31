@@ -1,3 +1,4 @@
+import { reward } from './referrals.mjs'
 import { z } from 'zod'
 export const invalid = (condition, msg, code = 409) => {
   if (!condition) throw Object.assign(new Error(msg), { statusCode: code })
@@ -437,6 +438,7 @@ export async function domain({ q, one }, demo, user) {
       await q("update lesson set state='closed' where id=$1", lid)
       for (const b of list) {
         await q('update booking set state=$1 where id=$2', b.checked ? 'attended' : 'missed', b.id)
+        if (b.checked) await reward({ one, q }, b.kid, today, now)
         await record(b, b.checked ? '核销' : '解冻', b.checked ? 0 : 1)
         await notice(b.kid, clock(l.starts) + (b.checked ? ' 到课核销 1 次' : ' 确认未到，退回次数，可申诉'))
         if (!b.checked) await review(b.kid, b)
@@ -446,6 +448,19 @@ export async function domain({ q, one }, demo, user) {
       return
     }
     requireRole('admin')
+    if (op === 'confirmTrial') {
+      invalid(
+        k && (await one("select kid from referral where kid=$1 and status='待首课'", k)),
+        '没有待确认的推荐记录',
+      )
+      invalid(
+        !(await one("select 1 from booking where kid=$1 and state in ('booked','attended','missed')", k)),
+        '已有预约记录，请由教练点名结课',
+      )
+      await reward({ one, q }, k, today, now)
+      invalid(!(await one("select kid from referral where kid=$1 and status='待首课'", k)), '请核对推荐关系')
+      return
+    }
     if (op === 'resolve') {
       const t = await one("select * from ticket where id=$1 and status='待处理' for update", tid)
       invalid(t && t.uid !== uid, '不可重复处理或自行审批')
@@ -629,8 +644,13 @@ export async function domain({ q, one }, demo, user) {
       'select * from card where $1::int is null or kid=$1 order by ends,id',
       student ? k : null,
     )
-    s.products = await q('select * from product order by price')
+    s.products = await q("select * from product where id<>'gift' order by price")
     if (student) {
+      s.rewards = await one(
+        "select count(*)::int n from referral r join referral_code c using(code) where c.uid=$1 and to_char(r.rewarded,'YYYY-MM')=left($2,7)",
+        uid,
+        today,
+      )
       s.messages = await q('select * from message where kid=$1 order by id desc limit 80', k)
       s.ledger = await q(
         'select l.* from ledger l join card c on l.cid=c.id where c.kid=$1 order by l.id desc limit 100',
@@ -643,7 +663,12 @@ export async function domain({ q, one }, demo, user) {
         student ? k : null,
       )
     if (boss) {
-      s.staff = await q("select id,name from users where active and role='coach' order by id")
+      s.referrals = await q(
+        'select c.uid,c.kid,r.kid as newcomer,r.status,r.created,r.rewarded from referral r join referral_code c using(code) order by r.created desc limit 100',
+      )
+      s.staff = await q(
+        "select id,name,phone_tail,openid is not null as bound from users where active and role='coach' order by id",
+      )
       s.leads = await q('select * from lead order by id desc limit 200')
       s.logs = await q(
         'select a.id,u.name,a.action,a.created,a.target from audit a join users u on a.uid=u.id order by a.id desc limit 100',

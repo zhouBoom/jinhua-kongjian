@@ -1,3 +1,5 @@
+import { phoneEnabled, phoneKey, verifiedKey, miniCode } from './wechat.mjs'
+import { issue, attribute, linkFamily } from './referrals.mjs'
 import Fastify from 'fastify'
 import { readdirSync, readFileSync } from 'node:fs'
 import { extname, join } from 'node:path'
@@ -23,30 +25,28 @@ export async function server(pool, demo = false) {
   app.setErrorHandler((e, req, res) => {
     const status = e.name === 'ZodError' ? 400 : e.code === '23505' ? 409 : e.statusCode || 500
     if (status === 500) console.error('request failure', req.id, e.code || e.name, demo ? e.message : '')
-    res
-      .code(status)
-      .send({
-        error:
-          status >= 500
-            ? '服务暂不可用，请稍后重试'
-            : status === 400
-              ? '参数不正确'
-              : e.code === '23505'
-                ? '存在重复记录'
-                : e.message,
-        ref: req.id,
-      })
+    res.code(status).send({
+      error:
+        status >= 500
+          ? '服务暂不可用，请稍后重试'
+          : status === 400
+            ? '参数不正确'
+            : e.code === '23505'
+              ? '存在重复记录'
+              : e.message,
+      ref: req.id,
+    })
   })
   app.get('/health', async () => {
     await pool.query('select 1')
     return { ok: true }
   })
-  app.get('/api/config', async () => ({ demo }))
+  app.get('/api/config', async () => ({ demo, phone: !demo && (await phoneEnabled(pool)) }))
   app.post(
     '/api/login',
     { config: { rateLimit: { max: demo ? 300 : 12, timeWindow: 60000 } } },
     async (req) => {
-      const { role, code, login, password, persona, invite } = req.body || {}
+      const { role, code, login, password, persona, invite, phoneCode, ref } = req.body || {}
       let row
       if (demo) {
         const who = {
@@ -56,7 +56,7 @@ export async function server(pool, demo = false) {
           desk: 9,
         }[role]
         row = (await pool.query('select * from users where id=$1', [who])).rows[0]
-      } else if (['student', 'coach'].includes(role)) {
+      } else if (['auto', 'student', 'coach'].includes(role)) {
         const appid = process.env.WX_APPID,
           secret = process.env.WX_SECRET
         invalid(typeof code === 'string', '请使用微信登录', 401)
@@ -65,34 +65,63 @@ export async function server(pool, demo = false) {
         url.search = new URLSearchParams({ appid, secret, js_code: code, grant_type: 'authorization_code' })
         const { openid } = await (await fetch(url, { signal: AbortSignal.timeout(6000) })).json()
         invalid(openid, '微信授权失败', 401)
-        row = await transaction(pool, async ({ one, q }) => {
-          let current = await one('select * from users where role=$1 and openid=$2', role, openid)
-          if (!invite) return current
-          invalid(typeof invite === 'string' && invite.length === 24, '绑定码无效', 403)
-          const link = await one(
-            'update invitation set used=now() where digest=$1 and role=$2 and used is null and expires>now() returning *',
-            hash(invite),
-            role,
-          )
-          invalid(link, '绑定码无效或已过期', 403)
-          if (role === 'coach') {
+        const visitor = hash(appid + ':' + openid)
+        if (ref) await transaction(pool, (db) => attribute(db, visitor, ref, openid))
+        const key = phoneCode && role === 'auto' ? await verifiedKey(pool, phoneCode) : null
+        return transaction(pool, async (db) => {
+          const { one, q } = db
+          let staff = await one("select * from users where role='coach' and openid=$1 and active", openid)
+          if (!staff && key) {
+            staff = await one(
+              "update users set openid=$1 where role='coach' and coach_phone_key=$2 and openid is null and active returning *",
+              openid,
+              key,
+            )
+            if (staff)
+              await q('update invitation set expires=now() where coach=$1 and used is null', staff.id)
+          }
+          let link
+          if (invite) {
+            invalid(typeof invite === 'string' && invite.length === 24, '绑定码无效', 403)
+            link = await one(
+              "update invitation set used=now() where digest=$1 and ($2='auto' or role=$2) and used is null and expires>now() returning *",
+              hash(invite),
+              role,
+            )
+            invalid(link, '绑定码无效或已过期', 403)
+          }
+          const target =
+            link?.role ||
+            (role === 'auto' ? (staff && req.body.familyOnly !== true ? 'coach' : 'student') : role)
+          let current =
+            target === 'coach'
+              ? staff
+              : await one("select * from users where role='student' and openid=$1", openid)
+          if (link && target === 'coach') {
             invalid(!current, '微信已绑定教练')
-            const found = await one(
-              'update users set openid=$1 where id=$2 and openid is null and active returning *',
+            current = await one(
+              "update users set openid=$1 where id=$2 and role='coach' and openid is null and active returning *",
               openid,
               link.coach,
             )
-            invalid(found, '教练已绑定或停用')
-            return found
+            invalid(current, '教练已绑定或停用')
+          } else if (link) {
+            if (!current) {
+              current = await one(
+                "insert into users(name,role,openid) values('监护人','student',$1) returning *",
+                openid,
+              )
+              if (!staff) await linkFamily(db, visitor, current.id, link.kid)
+            }
+            invalid(current.active, '账号已停用', 403)
+            await q('insert into family values($1,$2) on conflict do nothing', current.id, link.kid)
           }
-          if (!current)
-            current = await one(
-              "insert into users(name,role,openid) values('监护人','student',$1) returning *",
-              openid,
-            )
-          invalid(current.active, '账号已停用', 403)
-          await q('insert into family values($1,$2) on conflict do nothing', current.id, link.kid)
-          return current
+          if (!current && target === 'student' && role === 'auto')
+            return { role: 'student', needsBinding: true, hasCoach: Boolean(staff) }
+          invalid(current?.active, '账号未绑定或已停用，请联系馆长', 403)
+          const token = randomBytes(32).toString('hex')
+          await q("insert into sessions values($1,$2,now()+interval '8 hours')", hash(token), current.id)
+          return { token, role: target, hasCoach: Boolean(staff) || target === 'coach' }
         })
       } else if (role === 'admin' && typeof login === 'string' && typeof password === 'string') {
         row = (await pool.query("select * from users where login=$1 and role in('admin','desk')", [login]))
@@ -121,6 +150,53 @@ export async function server(pool, demo = false) {
     invalid(user, '登录已过期', 401)
     return user
   }
+  app.post('/api/staff-access', async (req) => {
+    const admin = await auth(req)
+    invalid(admin.role === 'admin', '仅馆长可配置教练', 403)
+    const { coach, phone, revoke, name } = req.body || {}
+    const key = revoke === true ? null : phoneKey(phone, demo)
+    return transaction(pool, async ({ one, q }) => {
+      let id = coach
+      if (!id && key) {
+        invalid(typeof name === 'string' && name.trim().length && name.length <= 24, '请填写教练姓名', 400)
+        id = (await one("insert into users(name,role) values($1,'coach') returning id", name.trim())).id
+      }
+      invalid(Number.isInteger(id), '请选择教练', 400)
+      const user = await one(
+        "select id,coach_phone_key from users where id=$1 and role='coach' and active",
+        id,
+      )
+      invalid(user, '未找到教练', 404)
+      if (key && user.coach_phone_key === key) return { ok: true }
+      invalid(
+        !key || !(await one('select id from users where coach_phone_key=$1', key)),
+        '该号码已关联其他教练',
+      )
+      await q(
+        'update users set coach_phone_key=$1,phone_tail=$2,openid=null where id=$3',
+        key,
+        key ? phone.slice(-4) : null,
+        id,
+      )
+      await q('delete from sessions where uid=$1', id)
+      await q('update invitation set expires=now() where coach=$1 and used is null', id)
+      await q(
+        'insert into audit(uid,request,action,target,created) values($1,$2,$3,$4,now())',
+        admin.id,
+        randomBytes(16).toString('hex'),
+        key ? 'staffPhone' : 'staffRevoke',
+        { coach: id },
+      )
+      return { ok: true, id }
+    })
+  })
+  app.post('/api/referral', { config: { rateLimit: { max: 20, timeWindow: 60000 } } }, async (req) => {
+    const user = await auth(req)
+    invalid(user.role === 'student' && Number.isInteger(req.body?.kid), '请先绑定学员', 403)
+    const code = await transaction(pool, (db) => issue(db, user.id, req.body.kid))
+    const image = req.body.qr && !demo ? await miniCode(code) : null
+    return { code, image }
+  })
   app.post('/api/invite', { config: { rateLimit: { max: 30, timeWindow: 60000 } } }, async (req) => {
     const user = await auth(req)
     invalid(user.role === 'admin', '需要馆长权限', 403)
@@ -190,6 +266,16 @@ export async function server(pool, demo = false) {
       key = req.headers['idempotency-key']
     invalid(typeof key === 'string' && /^[\w-]{8,100}$/.test(key), '缺少请求编号', 400)
     return transaction(pool, async (db) => {
+      if (u.role === 'coach')
+        invalid(
+          await db.one(
+            'select 1 from sessions where uid=$1 and token=$2 and expires>now()',
+            u.id,
+            getToken(req),
+          ),
+          '登录已过期',
+          401,
+        )
       const prev = await db.one('select result from audit where uid=$1 and request=$2', u.id, key)
       if (prev) {
         invalid(prev.result.digest === hash(JSON.stringify(a)), '请求编号已被使用')

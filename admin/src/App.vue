@@ -46,7 +46,7 @@ const local = (t) => new Date(+new Date(t) + 28800000).toISOString(),
 const span = (l) => hm(l.starts) + ' – ' + hm(+new Date(l.starts) + l.duration * 60000)
 const money = (n) => '¥' + Number(n).toLocaleString('zh-CN', { maximumFractionDigits: 2 })
 const name = (k) => s.value.children.find((v) => v.id === k)?.name || '—'
-const sku = (k) => s.value.products.find((v) => v.id === k)?.name || '—'
+const sku = (k) => (k === 'gift' ? '推荐赠课' : s.value.products.find((v) => v.id === k)?.name || '—')
 const coach = (k) => s.value.staff.find((v) => v.id === k)?.name
 const admin = computed(() => s.value?.user.role === 'admin')
 const ids = computed(() => (admin.value ? [0, 1, 2, 3, 4, 5, 6, 7] : [0, 1, 2, 4]))
@@ -212,6 +212,30 @@ function show(t, id = null) {
     Object.assign(f, { gym: id, phone: v.phone, address: v.address, memo: v.guide })
   }
 }
+async function staffAccess(coach, revoke = false) {
+  if (pending.value) return
+  const label = s.value.staff.find((u) => u.id === coach)?.name || f.name
+  if (
+    !confirm(
+      revoke
+        ? '解除 ' + label + ' 的微信、手机号和登录权限？排课记录将保留。'
+        : '确认 ' + label + ' 的号码为 ' + f.mobile + '？已有微信和绑定码将失效。',
+    )
+  )
+    return
+  pending.value = true
+  try {
+    await call('staff-access', { coach, name: f.name, phone: revoke ? undefined : f.mobile, revoke })
+    panel.value = ''
+    delete f.mobile
+    await load()
+    toast(revoke ? '教练登录权限已解除' : '已保存，教练可验证手机号登录')
+  } catch (e) {
+    toast(e.message)
+  } finally {
+    pending.value = false
+  }
+}
 async function invite(role, kid, coach) {
   if (!confirm('请核实本人身份、授权和监护关系。新码将替代旧码，确认签发？')) return
   try {
@@ -223,6 +247,19 @@ async function invite(role, kid, coach) {
     toast(e.message)
   }
 }
+function confirmTrial(id) {
+  if (
+    confirm(
+      '仅限线下体验。确认 ' +
+        name(id) +
+        '（P' +
+        id +
+        '）已实际完成首次体验课？将按推荐规则发放赠课并记录操作。',
+    )
+  ) {
+    submit({ op: 'confirmTrial', kid: id })
+  }
+}
 function stop() {
   if (confirm('确认停课并向全部已约学员退回次数？')) submit({ op: 'stop', lid: l.value.id })
 }
@@ -231,6 +268,9 @@ function decide(flag) {
   submit({ op: 'resolve', tid: ticket.value.id, flag, memo: f.memo })
 }
 const actions = {
+  staffPhone: '设置教练手机号',
+  staffRevoke: '解除教练登录',
+  confirmTrial: '确认线下首课',
   invite: '签发绑定码',
   book: '确认预约',
   buy: '开卡',
@@ -290,8 +330,7 @@ const actions = {
         </button></template
       >
       <div class="profile">
-        <b>{{ s.user.name }}</b
-        ><small>{{ admin ? '两馆管理权限' : '前台查看权限' }}</small>
+        <b>{{ s.user.name }}</b><small>{{ admin ? '两馆管理权限' : '前台查看权限' }}</small>
       </div>
     </aside>
     <main>
@@ -315,8 +354,7 @@ const actions = {
         <div class="metrics">
           <div class="card tap" v-for="m in metrics" :key="m[0]" @click="page(m[3])">
             <div class="between">{{ m[0] }}<span>↗</span></div>
-            <strong>{{ m[1] }}</strong
-            ><small>{{ m[2] }}</small>
+            <strong>{{ m[1] }}</strong><small>{{ m[2] }}</small>
           </div>
         </div>
         <div class="grid">
@@ -609,12 +647,41 @@ const actions = {
             {{ v.id }} · {{ v.address || '地址待配置' }} {{ v.phone
             }}<button class="ghost" @click="show('场馆设置', v.id)">编辑</button>
           </div>
-          <details>
-            <summary>教练账号</summary>
-            <div class="row" v-for="u in s.staff">
-              {{ u.name }}<button class="ghost" @click="invite('coach', null, u.id)">签发绑定码</button>
-            </div>
-          </details>
+        </div>
+        <div class="card">
+          <div class="between">
+            <h2>教练身份与登录</h2>
+            <button @click="show('设置教练手机号')">新增教练</button>
+          </div>
+          <p>
+            {{ config.phone ? '微信手机号验证已开启' : '手机号验证未启用，可先签发一次性绑定码' }} ·
+            换号后需重新验证。
+          </p>
+          <div class="row" v-for="u in s.staff" :key="u.id">
+            <b>{{ u.name }}</b><span
+              >{{ u.phone_tail ? '尾号 ' + u.phone_tail : '未设手机号' }} ·
+              {{ u.bound ? '微信已绑定' : '未登录' }}</span
+            >
+            <button class="ghost" @click="show('设置教练手机号', u.id)">
+              {{ u.phone_tail ? '换号' : '设置手机号' }}
+            </button>
+            <button v-if="!u.bound" class="ghost" @click="invite('coach', null, u.id)">签发绑定码</button>
+            <button class="ghost" @click="staffAccess(u.id, true)">解除登录</button>
+          </div>
+        </div>
+        <div class="card">
+          <h2>推荐与赠课 · 最近 100 笔</h2>
+          <p>
+            以首次有效推荐为准。新家庭首次到课并结课后送 1 次周内课，30 天有效，每位推荐人每自然月最多 4 次。
+          </p>
+          <p v-if="!s.referrals?.length">暂无推荐记录</p>
+          <div class="row" v-for="r in s.referrals">
+            {{ stamp(r.created) }} · 推荐人 #{{ r.uid }} · {{ name(r.kid) }} →
+            {{ r.newcomer ? name(r.newcomer) : '待绑学员' }} <b>{{ r.status }}</b>{{ r.rewarded || '' }}
+            <button v-if="r.status === '待首课'" class="ghost" @click="confirmTrial(r.newcomer)">
+              核实线下首课
+            </button>
+          </div>
           <p>站内课前提醒提前 3 小时，周卡到期提前 2 天，月卡到期提前 7 天。微信订阅待配置。</p>
         </div>
         <div class="card">
@@ -635,6 +702,20 @@ const actions = {
           <h1>{{ panel }}</h1>
           <button class="ghost" @click="panel = ''">关闭</button>
         </div>
+        <form v-if="panel === '设置教练手机号'" @submit.prevent="staffAccess(selected)">
+          <h2 v-if="selected">{{ coach(selected) }}</h2>
+          <label v-else>教练姓名<input v-model.trim="f.name" required maxlength="24" /></label>
+          <label
+            >本人微信验证的手机号<input
+              required
+              type="tel"
+              pattern="1[3-9][0-9]{9}"
+              maxlength="11"
+              v-model.trim="f.mobile"
+          /></label>
+          <p>请先核实手机归属。保存后仅显示末四位。{{ s.demo ? '演示环境请用虚构号码。' : '' }}</p>
+          <button :disabled="pending">保存并授权</button>
+        </form>
         <form v-if="panel === '新建档案'" @submit.prevent="invite(f.role)">
           <label
             >身份<select v-model="f.role">
