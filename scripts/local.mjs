@@ -5,7 +5,8 @@ import { randomBytes } from 'node:crypto'
 import pg from 'pg'
 import { transaction } from '../admin/server/domain.mjs'
 import { server } from '../admin/server/index.mjs'
-const test = process.argv.includes('--test')
+const ui = process.argv.includes('--ui')
+const test = ui || process.argv.includes('--test')
 mkdirSync('.data', { recursive: true, mode: 0o700 })
 const path = test ? mkdtempSync(resolve('.data/test-')) : resolve('.data')
 const secret = path + '/secret'
@@ -42,7 +43,8 @@ try {
   })
   app = await server(pool, true)
   if (test) {
-    await (await import('../tests/api.mjs')).default(app, pool)
+    if (ui) await (await import('../tests/ui.mjs')).default(app, pool)
+    else await (await import('../tests/api.mjs')).default(app, pool)
     await stop()
   } else {
     await app.listen({ host: '127.0.0.1', port: 3188 })

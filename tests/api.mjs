@@ -195,4 +195,19 @@ export default async function run(app, pool) {
     await production.close()
   }
   await (await import('./wechat.mjs')).testWechat(app, pool)
+  // Drop one idle connection owned by this disposable test database.
+  const control = await pool.connect()
+  const idle = await pool.connect()
+  const pid = idle.processID
+  const disconnected = new Promise(resolve => idle.once('end', resolve))
+  idle.release()
+  try {
+    const result = await control.query('select pg_terminate_backend($1) as dropped', [pid])
+    assert.equal(result.rows[0].dropped, true)
+    await disconnected
+  } finally {
+    control.release()
+  }
+  assert.equal((await app.inject('/health')).statusCode, 200)
+  console.log('✓ 空闲连接断开后继续对外服务')
 }

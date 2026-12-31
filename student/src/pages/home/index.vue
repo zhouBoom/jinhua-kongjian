@@ -2,48 +2,77 @@
 import { onLoad, onShareAppMessage, onShareTimeline } from '@dcloudio/uni-app'
 import { ref, computed, watch } from 'vue'
 import { useMobile, date, hm, ms, stamp, left, pic, slots, sub, toast, ask } from '../../../../shared/mobile'
-const { s, error, tab, day, dates, lessons, panel, memo, send, nav, kid, boot, reload, bind, clock, phone, quickLogin, coachAccess, unbound, familyOnly, call } =
-  useMobile('student')
+const {
+  s,
+  error,
+  tab,
+  day,
+  dates,
+  lessons,
+  panel,
+  memo,
+  send,
+  nav,
+  kid,
+  boot,
+  reload,
+  bind,
+  clock,
+  phone,
+  quickLogin,
+  coachAccess,
+  unbound,
+  familyOnly,
+  call,
+} = useMobile('student')
 const unified = import.meta.env.VITE_UNIFIED === 'true'
 const enterCoach = () => uni.reLaunch({ url: '/pages/coach/index' })
 onLoad((options) => {
   familyOnly.value = options?.family === '1'
   // #ifdef MP-WEIXIN
-  wx.hideShareMenu({menus:['shareAppMessage','shareTimeline']})
+  wx.hideShareMenu({ menus: ['shareAppMessage', 'shareTimeline'] })
   // #endif
 })
-const shareCode = ref(''), qr = ref(''), generating = ref(false)
+const shareCode = ref(''),
+  qr = ref(''),
+  generating = ref(false)
 watch(kid, async (id) => {
   shareCode.value = qr.value = ''
   if (!unified || !id) return
   // #ifdef MP-WEIXIN
-  wx.hideShareMenu({menus:['shareAppMessage','shareTimeline']})
+  wx.hideShareMenu({ menus: ['shareAppMessage', 'shareTimeline'] })
   try {
-    const data = await call('referral',{kid:id})
+    const data = await call('referral', { kid: id })
     if (kid.value !== id) return
     shareCode.value = data.code
-    wx.showShareMenu({menus:['shareAppMessage','shareTimeline']})
-  } catch { toast('推荐信息未加载，请在我的小程序码中重试') }
+    wx.showShareMenu({ menus: ['shareAppMessage', 'shareTimeline'] })
+  } catch {
+    toast('推荐信息未加载，请在我的小程序码中重试')
+  }
   // #endif
 })
 const shareTitle = '进化空间 · 一起来体验少儿跑酷'
-const shareQuery = () => shareCode.value ? 'ref=' + shareCode.value : ''
-onShareAppMessage(() => ({ title:shareTitle,path:'/pages/home/index?' + shareQuery() }))
-onShareTimeline(() => ({ title:shareTitle,query:shareQuery() }))
+const shareQuery = () => (shareCode.value ? 'ref=' + shareCode.value : '')
+onShareAppMessage(() => ({ title: shareTitle, path: '/pages/home/index?' + shareQuery() }))
+onShareTimeline(() => ({ title: shareTitle, query: shareQuery() }))
 async function showCode() {
   if (generating.value) return
   generating.value = true
   const id = kid.value
   try {
-    const data = await call('referral',{kid:id,qr:true})
+    const data = await call('referral', { kid: id, qr: true })
     if (kid.value !== id) return
     shareCode.value = data.code
     // #ifdef MP-WEIXIN
-    wx.showShareMenu({menus:['shareAppMessage','shareTimeline']})
+    wx.showShareMenu({ menus: ['shareAppMessage', 'shareTimeline'] })
     // #endif
     qr.value = data.image || ''
     open('我的小程序码')
-  } catch(e) { toast(e.message) } finally { generating.value=false }
+  } catch (e) {
+    toast(e.message)
+  } finally {
+    generating.value = false
+  }
 }
 const tabs = ['首页', '约课', '预约', '成长', '我的'],
   icons = ['House', 'CalendarDays', 'TicketCheck', 'TrendingUp', 'UserRound']
@@ -54,17 +83,63 @@ const shortcuts = [
   ['场馆指引', 'MapPin'],
 ]
 const who = computed(() => s.value.children.find((x) => x.id === s.value.kid))
+const ledgerCard = ref(null)
+const cardLedger = computed(() => s.value.ledger.filter((item) => item.cid === ledgerCard.value))
+function showLedger(id) {
+  ledgerCard.value = id
+  open('权益明细')
+}
+const monthly = computed(() => s.value.cards.filter((x) => ['plus', 'light'].includes(x.sku)))
+const paid = computed(() => s.value.cards.filter((x) => x.sku !== 'gift'))
+const validOn = (x, when) =>
+  x.begins <= when && x.ends >= when && !(x.pause_start && x.pause_start <= when && when <= x.pause_end)
+const pausable = computed(() => monthly.value.find((x) => validOn(x, s.value.today) && !x.pause_start))
 const card = computed(() => {
   const cards = s.value.cards
-  const session = panel.value === '课程详情' ? l.value : null
-  const when = session ? date(session.starts) : s.value.today
-  const available = cards.filter(x => x.begins <= when && x.ends >= when &&
-    !(x.pause_start && x.pause_start <= when && when <= x.pause_end) &&
-    (!session || x.sku !== 'week' || session.trial))
-  return (session?.weekday && available.find(x => x.w > 0)) || available.find(x => x.u > 0)
-    || available.find(x => x.w > 0) || cards.find(x => x.ends >= when) || cards.at(-1)
+  const active = cards.filter((x) => validOn(x, s.value.today))
+  return (
+    active.find((x) => x.u > 0) ||
+    active.find((x) => x.w > 0) ||
+    active[0] ||
+    cards.find((x) => x.ends >= s.value.today) ||
+    cards.at(-1)
+  )
 })
-const product = (sku) => sku !== 'gift' ? s.value.products.find((p) => p.id === sku) : {name:'推荐赠课'}
+const cardState = computed(() => {
+  const c = card.value
+  if (!c) return ''
+  if (c.ends < s.value.today) return '已到期'
+  if (c.begins > s.value.today) return '待生效'
+  if (!validOn(c, s.value.today)) return '已暂停'
+  if (!c.u && !c.w) return '暂无剩余次数'
+  return ''
+})
+const requestCard = ref(null)
+function cardFor(session) {
+  if (!session) return
+  const when = date(session.starts)
+  const source = move.value
+  // A move returns the original frozen credit before the new booking is made.
+  const available = s.value.cards
+    .map((x) => {
+      if (x.id !== source?.cid) return x
+      const returned = { ...x, [source.kind]: x[source.kind] + 1 }
+      const original = lesson(source.lid)
+      if (
+        x.sku === 'week' &&
+        x.begins === source.day &&
+        original &&
+        ms(original.starts) - ms(s.value.now) >= 7200000
+      ) {
+        returned.begins = when
+        returned.ends = date(ms(session.starts) + 6 * 86400000)
+      }
+      return returned
+    })
+    .filter((x) => validOn(x, when) && (x.sku !== 'week' || session.trial))
+  return (session.weekday && available.find((x) => x.w > 0)) || available.find((x) => x.u > 0)
+}
+const product = (sku) => (sku !== 'gift' ? s.value.products.find((p) => p.id === sku) : { name: '推荐赠课' })
 const club = ref('两馆'),
   match = ref(true),
   selected = ref(0),
@@ -118,8 +193,23 @@ const firsts = computed(() =>
 const l = computed(() => lesson(selected.value)),
   b = computed(() => l.value && own(l.value)),
   p = computed(() => product(sku.value))
-const useWeek = computed(() => l.value?.weekday && (card.value?.w > 0 || move.value?.kind === 'w'))
+const bookingCard = computed(() => cardFor(l.value))
+const useWeek = computed(() => l.value?.weekday && bookingCard.value?.w > 0)
 const late = computed(() => ms(l.value.starts) - ms(s.value.now) < 7200000)
+const overlap = computed(() => sku.value !== 'week' && paid.value.some((c) => c.ends >= beg.value))
+function bookingLimit(session) {
+  const others = s.value.bookings.filter(
+    (v) => v.id !== move.value?.id && ['booked', 'attended', 'missed'].includes(v.state),
+  )
+  if (others.some((v) => v.day === date(session.starts)))
+    return '当天已约过课，两馆合计每天一节。如需更换班次，请到我的预约选择改约。'
+  const limit = ms(who.value.limited) > ms(s.value.now) ? 1 : 2
+  if (others.filter((v) => v.state === 'booked').length >= limit)
+    return '已达到待上课上限，请到我的预约查看或改约。'
+  if (!left(session) && !wait(session) && ms(session.starts) - ms(s.value.now) <= 1800000)
+    return '开课前 30 分钟内不再接受线上候补，请联系前台。'
+  return ''
+}
 const labels = {
   cancelled: '已取消',
   late: '晚取消',
@@ -148,7 +238,8 @@ function choose(i) {
   if (i === 2) go(3)
   if (i === 3) open('场馆指引')
 }
-function ticket(t, id = null) {
+function ticket(t, id = null, cid = null) {
+  requestCard.value = cid
   issue.value = t
   appeal.value = id
   duration.value = 1
@@ -156,7 +247,7 @@ function ticket(t, id = null) {
 }
 function pick(p) {
   sku.value = p.id
-  beg.value = s.value.today
+  beg.value = dates.value.find((d) => paid.value.every((c) => c.ends < d.day))?.day || s.value.today
   selected.value = firsts.value[0]?.id || 0
   open('确认开卡')
 }
@@ -191,23 +282,27 @@ async function buy() {
   else a.start = beg.value
   if (await send(a, '已模拟开卡')) go(a.sku === 'week' ? 2 : 0)
 }
+function requestRefund(oid) {
+  const original = paid.value.find((x) => x.oid === oid)
+  if (original) ticket('退款', null, original.id)
+}
 function apply() {
   if (!memo.value.trim()) return toast('请说明具体情况')
   const a = { op: 'ticket', kind: issue.value, memo: memo.value }
   if (appeal.value) a.bid = appeal.value
-  if (['病假暂停', '退款'].includes(a.kind)) a.cid = card.value.id
+  if (['病假暂停', '退款'].includes(a.kind)) a.cid = requestCard.value
   if (a.kind === '病假暂停') a.days = duration.value
   send(a, '申请已提交')
 }
-function inbox(){
- open('服务消息')
- send({op:'read'},'',true)
+function inbox() {
+  open('服务消息')
+  send({ op: 'read' }, '', true)
 }
-function moving(){
- move.value=b.value
- day.value=date(l.value.starts)
- club.value='两馆'
- nav(1)
+function moving() {
+  move.value = b.value
+  day.value = date(l.value.starts)
+  club.value = '两馆'
+  nav(1)
 }
 </script>
 <template>
@@ -223,9 +318,13 @@ function moving(){
     <view v-if="unbound || (error && !s)" class="card">
       <view class="title">欢迎来到进化空间</view>
       <view class="tip">首次到馆请向馆长领取绑定码。家长绑定孩子后即可查看课表和约课。</view>
-      <button v-if="unified && phone" class="button" open-type="getPhoneNumber" @getphonenumber="quickLogin">微信手机号快捷登录</button>
+      <button v-if="unified && phone" class="button" open-type="getPhoneNumber" @getphonenumber="quickLogin">
+        微信手机号快捷登录
+      </button>
       <view class="button ghost" @click="bind">输入绑定码</view>
-      <view v-if="unified && phone" class="sub">经你同意，用微信验证的手机号核对教练身份。家长也可直接使用绑定码。</view>
+      <view v-if="unified && phone" class="sub"
+        >经你同意，用微信验证的手机号核对教练身份。家长也可直接使用绑定码。</view
+      >
     </view>
     <template v-if="s">
       <view class="line"
@@ -235,9 +334,7 @@ function moving(){
             ><view class="bold">{{ who.name }} ﹀</view
             ><view class="sub">{{ who.age }} 岁 · {{ who.level }}班</view></view
           ></view
-        ><view
-          class="flex tap"
-          @click="inbox"
+        ><view class="flex tap" @click="inbox"
           ><view v-if="s.messages.some((x) => !x.seen)" class="alert" /><image
             class="ic"
             src="/static/Bell.svg" /></view
@@ -254,15 +351,22 @@ function moving(){
             style="font-size: 18px"
             >{{ card ? product(card.sku).name : '第一次来跑酷？' }}</view
           ><view class="sub">{{ card ? '有效至 ' + card.ends : '新学员专属体验' }}</view>
-          <view v-if="card"
+          <view v-if="cardState" class="big">{{ cardState }}</view>
+          <view v-else-if="card"
             ><text class="big">{{ card.u }}</text
             >通用　<text class="big">{{ card.w }}</text
             >周内</view
           ><view v-else><text class="big">¥129</text> / 2 节</view>
-          <view class="sub">{{ card ? '剩余可预约次数' : '首课起 7 天有效' }}</view><view
-            class="button lime"
-            @click="go(1)"
-            >{{ card ? '立即约课' : '看本周体验课' }} ↗</view
+          <view class="sub">{{
+            cardState
+              ? cardState === '待生效'
+                ? card.begins + ' 起生效'
+                : '查看课程卡和使用记录'
+              : card
+                ? '剩余可预约次数'
+                : '首课起 7 天有效'
+          }}</view><view class="button lime" @click="go(cardState ? 4 : 1)"
+            >{{ cardState ? '我的课程卡' : card ? '立即约课' : '看本周体验课' }} ↗</view
           ></view
         >
         <view class="shortcuts"
@@ -335,10 +439,12 @@ function moving(){
                 ? '查看预约'
                 : wait(x)
                   ? '查看候补'
-                  : !fits(x)
+                  : !fits(x) || bookingLimit(x)
                     ? '查看'
-                    : !card
-                      ? '选卡'
+                    : !cardFor(x)
+                      ? s.cards.length
+                        ? '查看限制'
+                        : '选卡'
                       : !left(x)
                         ? '候补'
                         : move
@@ -391,9 +497,18 @@ function moving(){
       >
       <template v-if="tab === 4">
         <view v-if="unified" class="card">
-          <view class="item" @click="showCode">{{ generating ? '正在生成…' : '我的小程序码' }}<text>›</text></view>
+          <view class="item" @click="showCode"
+            >{{ generating ? '正在生成…' : '我的小程序码' }}<text>›</text></view
+          >
           <view class="sub">本月推荐赠课 {{ s.rewards.n }} / 4 次 · 周内可用</view>
-          <button v-if="phone && !coachAccess" class="button ghost" open-type="getPhoneNumber" @getphonenumber="quickLogin">验证教练手机号</button>
+          <button
+            v-if="phone && !coachAccess"
+            class="button ghost"
+            open-type="getPhoneNumber"
+            @getphonenumber="quickLogin"
+          >
+            验证教练手机号
+          </button>
         </view>
         <view class="heading line"
           >我的课程卡<text class="link" @click="open('购买课程')">购买 / 续费 ›</text></view
@@ -414,7 +529,7 @@ function moving(){
           <view class="line"
             >通用 {{ v.u }} · 周内 {{ v.w }} · 冻结
             {{ s.bookings.filter((x) => x.state === 'booked' && x.cid === v.id).length
-            }}<text class="link" @click="open('权益明细')">明细 ›</text></view
+            }}<text class="link" @click="showLedger(v.id)">明细 ›</text></view
           >
           <picker
             v-if="v.begins > s.today && !v.shifted && v.sku !== 'week'"
@@ -432,7 +547,8 @@ function moving(){
             class="item"
             @click="open(t)"
             >{{ t }}<text>›</text></view
-          ><view v-if="card && card.sku !== 'gift'" class="item" @click="ticket('病假暂停')">病假暂停<text>›</text></view
+          ><view v-if="pausable" class="item" @click="ticket('病假暂停', null, pausable.id)"
+            >病假暂停<text>›</text></view
           ><view class="item" @click="ticket('申诉')">出勤申诉<text>›</text></view></view
         ></template
       >
@@ -449,7 +565,13 @@ function moving(){
           /></view>
           <template v-if="panel === '我的小程序码'">
             <view class="heading">进化空间 · 少儿跑酷</view>
-            <image v-if="qr" :src="qr" mode="aspectFit" style="width:100%;height:240px" show-menu-by-longpress />
+            <image
+              v-if="qr"
+              :src="qr"
+              mode="aspectFit"
+              style="width: 100%; height: 240px"
+              show-menu-by-longpress
+            />
             <view v-else class="tip">本机演示不生成微信小程序码</view>
             <view class="sub">新家庭扫码进入进化空间，绑定时保留首次推荐记录。</view>
             <button v-if="qr && shareCode" class="button" open-type="share">发送给朋友</button>
@@ -469,11 +591,7 @@ function moving(){
                 ><view class="button warn grow" @click="submit('cancel')">{{
                   late ? '临时请假' : '取消预约'
                 }}</view
-                ><view
-                  class="button grow"
-                  @click="moving"
-                  >改约</view
-                ></view
+                ><view class="button grow" @click="moving">改约</view></view
               ><view v-else class="button" @click="ticket('申诉', b.id)">申请出勤核对</view></template
             >
             <template v-else-if="wait(l)"
@@ -483,15 +601,25 @@ function moving(){
               ><view class="button ghost" @click="submit('leave')">退出候补</view></template
             >
             <view v-else-if="!fits(l)" class="tip">仅可约未开课、同等级的 60 分钟开放班。</view>
+            <template v-else-if="bookingLimit(l)">
+              <view class="tip">{{ bookingLimit(l) }}</view>
+              <view class="button ghost" @click="go(2)">我的预约</view>
+            </template>
             <view v-else-if="!card" class="button" @click="open('购买课程')">先选择课程卡</view>
+            <template v-else-if="!bookingCard">
+              <view class="tip"
+                >该场次没有可用次数。请检查有效期和暂停期，周内次数仅限指定班次，其他班次需要通用次数。</view
+              >
+              <view class="button ghost" @click="go(1)">选择其他课程</view>
+            </template>
             <view v-else-if="!left(l)" class="button" @click="submit('queue')">加入候补 · 不冻结次数</view>
             <template v-else
               ><view class="item"
                 >本次使用<text
-                  >{{ product(card.sku).name }} · {{ useWeek ? '周内' : '通用' }} 1 次</text
+                  >{{ product(bookingCard.sku).name }} · {{ useWeek ? '周内' : '通用' }} 1 次</text
                 ></view
               ><view class="item"
-                >有效至<text>{{ card.ends }}</text></view
+                >有效至<text>{{ bookingCard.ends }}</text></view
               ><view class="item"
                 >正常取消截止<text>{{ stamp(ms(l.starts) - 7200000) }}</text></view
               ><view class="tip">{{
@@ -507,7 +635,7 @@ function moving(){
           <template v-if="panel === '购买课程'"
             ><view class="tip">每节 60 分钟。通用次数可约两馆指定班，周内次数限新馆周二至周五指定班。</view>
             <view v-for="v in s.products" :key="v.id"
-              ><view v-if="v.enabled && v.id !== 'season' && !(v.id === 'week' && card)" class="card">
+              ><view v-if="v.enabled && v.id !== 'season' && !(v.id === 'week' && paid.length)" class="card">
                 <view class="line bold"
                   >{{ v.name }}<text class="period">¥{{ v.price / 100 }}</text></view
                 ><view class="line"
@@ -518,10 +646,7 @@ function moving(){
                 ></view
               ></view
             >
-            <view
-              v-if="card && card.sku !== 'week' && product('season').enabled"
-              class="item"
-              @click="open('续费季卡')"
+            <view v-if="monthly.length && product('season').enabled" class="item" @click="open('续费季卡')"
               >续费季卡 · ¥1,099 / 3 个月 <text>›</text></view
             ><view class="item" @click="open('请假规则')">请假与爽约规则 ›</view></template
           >
@@ -558,7 +683,10 @@ function moving(){
               ></picker
             >
             <view class="tip">提前 2 小时可正常取消。每人每天最多一节，同时最多待上两节。</view
-            ><view v-if="s.demo && (sku !== 'week' || l)" class="button" @click="buy"
+            ><view v-if="overlap" class="tip"
+              >该生效日与现有课程卡重叠，请选择旧卡到期后的日期。最早可提前 6 天办理。</view
+            >
+            <view v-else-if="s.demo && (sku !== 'week' || l)" class="button" @click="buy"
               >模拟开卡 · ¥{{ p.price / 100 }}</view
             ><view v-else class="sub">暂不可在线开卡</view></template
           >
@@ -576,7 +704,7 @@ function moving(){
             ><view v-if="!s.messages.length" class="empty">暂无消息</view></template
           >
           <template v-if="panel === '权益明细'"
-            ><view v-for="x in s.ledger" :key="x.id" class="item"
+            ><view v-for="x in cardLedger" :key="x.id" class="item"
               >{{ stamp(x.created) }} · {{ x.op }}<text>通用 {{ x.du }} / 周内 {{ x.dw }}</text></view
             ></template
           >
@@ -590,7 +718,7 @@ function moving(){
           <template v-if="panel === '订单与售后'"
             ><view v-for="x in s.orders" :key="x.id" class="item"
               >{{ product(x.sku).name }} · ¥{{ x.cents / 100 }} · {{ x.status
-              }}<text v-if="card && x.id === card.oid" class="link" @click="ticket('退款')"
+              }}<text v-if="paid.some((c) => c.oid === x.id)" class="link" @click="requestRefund(x.id)"
                 >退款申请</text
               ></view
             ><view v-if="!s.orders.length" class="empty">暂无订单</view></template

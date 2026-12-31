@@ -18,9 +18,13 @@ const today = computed(() =>
 )
 const lesson = computed(
   () =>
-    lessons.value.find((x) => x.id === current.value) ||
-    today.value.find((x) => x.state === 'open') ||
+    list.value.find((x) => x.id === current.value) ||
+    list.value.find((x) => x.state === 'open') ||
     list.value[0],
+)
+const started = computed(() => lesson.value && ms(s.value.now) >= ms(lesson.value.starts))
+const ended = computed(
+  () => started.value && ms(s.value.now) >= ms(lesson.value.starts) + lesson.value.duration * 60000,
 )
 const roster = computed(() => s.value.bookings.filter((b) => b.lid === lesson.value?.id))
 const arrived = computed(() => roster.value.filter((b) => b.checked))
@@ -81,11 +85,17 @@ async function settle() {
 function edit(v) {
   bid.value = v.id
   form('课堂反馈')
-  ;[memo.value, observation.value, next.value] = [...v.comment.split('\n'), '', '']
+  ;[memo.value, observation.value, next.value] = [
+    ...v.comment.split('\n').map((part) => part.replace(/\u2028/g, '\n')),
+    '',
+    '',
+  ]
 }
 async function publish(flag) {
   if (!memo.value.trim() || !observation.value.trim() || !next.value.trim()) return toast('请填全三项观察')
-  let text = [memo.value, observation.value, next.value].join('\n')
+  // Preserve field boundaries when a coach saves a multiline draft.
+  const fields = [memo.value, observation.value, next.value].map((value) => value.trim())
+  const text = (flag ? fields : fields.map((value) => value.replace(/\r?\n/g, '\u2028'))).join('\n')
   if (!flag || (await ask('仅发给 ' + target.value.name + ' 的家庭', text)))
     await send(
       { op: 'feedback', lid: target.value.lid, bid: bid.value, flag, memo: text },
@@ -123,7 +133,7 @@ async function publish(flag) {
           ><view class="button lime" @click="nav(1)">进入点名册 ↗</view></view
         >
         <view class="flex"
-          ><view v-if="lesson" class="button ghost grow" @click="inspect(lesson)"
+          ><view v-if="lesson && lesson.state === 'open'" class="button ghost grow" @click="inspect(lesson)"
             ><image class="ic" src="/static/ClipboardCheck.svg" />课前点检</view
           ><view class="button ghost grow" @click="nav(3)"
             ><image class="ic" src="/static/ListChecks.svg" />交班待办</view
@@ -205,8 +215,9 @@ async function publish(flag) {
                 ><view class="grow bold"
                   >{{ v.name }}<view class="sub">P{{ v.kid }} · {{ v.age }} 岁</view></view
                 >
+                <text v-if="lesson.state === 'open' && !started" class="pill">待开课</text>
                 <view
-                  v-if="lesson.state === 'open'"
+                  v-else-if="lesson.state === 'open'"
                   class="button sm"
                   :class="{ ghost: v.checked }"
                   @click="
@@ -226,7 +237,10 @@ async function publish(flag) {
             <view v-if="lesson.state === 'open'"
               ><view v-if="s.demo" class="tip" @click="clock"
                 >本地联调 · 点击调至开课时间签到，下课时间结课 ›</view
-              ><view class="button" @click="settle">核对并结课 →</view></view
+              ><view v-if="ended" class="button" @click="settle">核对并结课 →</view>
+              <view v-else class="tip"
+                >{{ started ? '下课后可核对并结课' : '开课后可签到' }} · {{ slots(lesson) }}</view
+              ></view
             ><view v-else class="button ghost" @click="form('出勤更正')">申请出勤更正</view></template
           > </template
         ><view v-else class="empty">请先选择班次</view></template

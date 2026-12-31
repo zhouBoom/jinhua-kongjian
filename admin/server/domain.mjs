@@ -289,7 +289,12 @@ export async function domain({ q, one }, demo, user) {
           begins = l ? day(l.starts) : a.start
         invalid(begins >= today && begins <= add(today, 6), '请在七天内选择生效日期')
         invalid(
-          !(await one("select id from card where kid=$1 and ($2='week' or ends>=$3::date)", k, sku, begins)),
+          !(await one(
+            "select id from card where kid=$1 and sku<>'gift' and ($2='week' or ends>=$3::date)",
+            k,
+            sku,
+            begins,
+          )),
           '已有付费记录或卡有效期重叠',
         )
         let o = await one(

@@ -15,6 +15,11 @@ const hash = (x) => createHash('sha256').update(x).digest('hex')
 const getToken = (req) => hash((req.headers.authorization || '').replace(/^Bearer /, ''))
 const dir = (x) => fileURLToPath(new URL(x, import.meta.url))
 export async function server(pool, demo = false) {
+  // pg removes the disconnected idle client itself. An unhandled pool error
+  // would otherwise take down every active family and coach session.
+  if (!pool.listenerCount('error')) {
+    pool.on('error', (err) => console.warn('database connection released', err.code || err.name))
+  }
   const app = Fastify({ bodyLimit: 16384 })
   await app.register(rate, { global: false })
   app.addHook('onRequest', async (req, res) => {
