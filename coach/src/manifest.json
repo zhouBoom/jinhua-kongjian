@@ -1,0 +1,23 @@
+{
+  "name": "进化空间",
+  "appid": "",
+  "versionName": "0.1.0",
+  "versionCode": "100",
+  "mp-weixin": {
+    "appid": "",
+    "setting": {
+      "urlCheck": true,
+      "es6": true,
+      "minified": true
+    },
+    "usingComponents": true
+  },
+  "h5": {
+    "router": {
+      "base": "/coach/",
+      "mode": "hash"
+    },
+    "title": "进化空间"
+  },
+  "vueVersion": "3"
+}
