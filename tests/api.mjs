@@ -153,9 +153,46 @@ export default async function run(app, pool) {
       ).statusCode,
       403,
     )
+    const coachLogin = { ...opts, payload: { role: 'coach', code: 'mock-code' } }
+    assert.equal((await production.inject(coachLogin)).statusCode, 403)
+    const coachInvite = await app.inject({
+      method: 'POST',
+      url: '/api/invite',
+      headers: { authorization: 'Bearer ' + log.json().token },
+      payload: { role: 'coach', name: '联调教练' },
+    })
+    assert.equal(coachInvite.statusCode, 200)
+    const invitation = coachInvite.json().code
+    const wrongRole = { ...opts, payload: { ...wx.payload, invite: invitation } }
+    assert.equal((await production.inject(wrongRole)).statusCode, 403)
+    const coachSession = await production.inject({
+      ...opts,
+      payload: { ...coachLogin.payload, invite: invitation },
+    })
+    assert.equal(coachSession.statusCode, 200, coachSession.body)
+    const staffHeaders = { authorization: 'Bearer ' + coachSession.json().token }
+    const readState = async (headers) => {
+      const r = await production.inject({ method: 'GET', url: '/api/state', headers })
+      assert.equal(r.statusCode, 200)
+      return r.json()
+    }
+    const staffState = await readState(staffHeaders)
+    const familyState = await readState(headers)
+    assert.equal(staffState.user.role, 'coach')
+    assert.equal(staffState.cards, undefined)
+    assert.deepEqual(staffState.children, [])
+    assert.equal(familyState.user.role, 'student')
+    assert.deepEqual(
+      familyState.children.map((c) => c.id),
+      [7],
+    )
+    assert.notEqual(staffState.user.id, familyState.user.id)
+    assert.equal((await production.inject(coachLogin)).statusCode, 200)
+    console.log('✓ 同一微信双身份独立绑定、错误角色拒绝、教练与家庭数据隔离')
     console.log('✓ 正式模式禁止演示登录和调时，模拟微信兑换单次绑定码、家庭隔离')
   } finally {
     globalThis.fetch = old
     await production.close()
   }
+  await (await import('./wechat.mjs')).testWechat(app, pool)
 }
