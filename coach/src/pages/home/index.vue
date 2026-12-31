@@ -28,6 +28,18 @@ const ended = computed(
 )
 const roster = computed(() => s.value.bookings.filter((b) => b.lid === lesson.value?.id))
 const arrived = computed(() => roster.value.filter((b) => b.checked))
+const visits = computed(() =>
+  (s.value.visits || [])
+    .filter((v) => v.trial_lid === lesson.value?.id)
+    .map((v) => ({
+      ...v,
+      checked: v.stage === '已到馆' || v.stage === '已购卡',
+    })),
+)
+const visitorsHere = computed(() => visits.value.filter((v) => v.checked))
+const pending = computed(
+  () => roster.value.length + visits.value.length - arrived.value.length - visitorsHere.value.length,
+)
 const open = computed(() => today.value.filter((l) => l.state === 'open'))
 const feedback = computed(() => s.value.bookings.filter((x) => x.state === 'attended'))
 const target = computed(() => feedback.value.find((v) => v.id === bid.value))
@@ -70,17 +82,23 @@ function request() {
 async function settle() {
   const l = lesson.value
   const ids = arrived.value.map((b) => b.id)
+  const guestIds = visitorsHere.value.map((v) => v.id)
   let no = roster.value
     .filter((b) => !b.checked)
     .map((x) => x.name)
+    .concat(visits.value.filter((v) => !v.checked).map((v) => '体验 T' + v.id))
     .join('、')
   if (
     await ask(
       '核对并结课',
-      '到课 ' + ids.length + ' 人，未到 ' + (no || '无') + '。确认已完成核实？未到者将退回次数并记异常。',
+      '到课 ' +
+        (ids.length + guestIds.length) +
+        ' 人，未到 ' +
+        (no || '无') +
+        '。未到会员将退回次数并记异常，访客只记录出勤。确认结课？',
     )
   )
-    await send({ op: 'settle', lid: l.id, ids }, '已核销，课后可发布反馈')
+    await send({ op: 'settle', lid: l.id, ids, guestIds }, '已核销，课后可发布反馈')
 }
 function edit(v) {
   bid.value = v.id
@@ -192,18 +210,18 @@ async function publish(flag) {
             >
             <view class="rule" /><view class="flex"
               ><view class="metric"
-                ><text class="num">{{ roster.length }}</text
+                ><text class="num">{{ roster.length + visits.length }}</text
                 >预约</view
               ><view class="metric"
-                ><text class="num">{{ arrived.length }}</text
+                ><text class="num">{{ arrived.length + visitorsHere.length }}</text
                 >已到</view
               ><view class="metric"
-                ><text class="num">{{ roster.length - arrived.length }}</text
+                ><text class="num">{{ pending }}</text
                 >{{ lesson.state === 'closed' ? '未到' : '待核' }}</view
               ></view
             ></view
           >
-          <view v-if="lesson.guests && lesson.state !== 'stopped'" class="tip">另有 {{lesson.guests}} 位体验访客，请与前台核对预约编号。以下名单仅含学员。</view>
+
           <template v-if="lesson.state !== 'stopped'"
             ><view class="heading line"
               >学员名单
@@ -236,6 +254,31 @@ async function publish(flag) {
               >
               <view v-if="!roster.length" class="empty">暂无正式预约</view></view
             >
+            <template v-if="visits.length">
+              <view class="heading">到馆体验 · {{ visits.length }} 人</view>
+              <view class="card">
+                <view class="sub">核对家长出示的预约编号，体验签到不扣会员课次。</view>
+                <view class="item" v-for="v in visits" :key="v.id">
+                  <view class="grow bold">体验 T{{ v.id }}</view>
+                  <text v-if="!started" class="pill">待开课</text>
+                  <text v-else-if="lesson.state === 'closed' || v.stage === '已购卡'" class="pill">{{
+                    v.checked ? '已到' : '未到'
+                  }}</text>
+                  <view
+                    v-else
+                    class="button sm"
+                    :class="{ ghost: v.checked }"
+                    @click="
+                      send(
+                        { op: 'guestCheck', lid: lesson.id, tid: v.id, flag: !v.checked },
+                        v.checked ? '已撤销' : '体验签到成功',
+                      )
+                    "
+                    >{{ v.checked ? '✓ 已到' : '签到' }}</view
+                  >
+                </view>
+              </view>
+            </template>
             <view v-if="lesson.state === 'open'"
               ><view v-if="s.demo && date(lesson.starts) === s.today && !ended" class="tip" @click="clock"
                 >本地联调 · 点击调至开课时间签到，下课时间结课 ›</view

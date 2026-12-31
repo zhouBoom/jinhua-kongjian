@@ -4,6 +4,11 @@ const { chromium } = createRequire(import.meta.url)('playwright')
 export default async function ui(app, pool) {
   const root = await app.listen({ host: '127.0.0.1', port: 0 })
   const browser = await chromium.launch({ executablePath: process.env.JH_CHROME, headless: true })
+  const capture = async (page, name) => {
+    if (!process.env.JH_SHOTS) return
+    await page.locator('uni-toast, .uni-toast, .snack').first().waitFor({ state: 'hidden', timeout: 5000 })
+    await page.screenshot({ path: process.env.JH_SHOTS + '/' + name + '.png' })
+  }
   const errors = []
   const check = async (title, run) => {
     try {
@@ -101,6 +106,40 @@ export default async function ui(app, pool) {
         await sheet.getByText('已预留', { exact: false }).waitFor()
         assert.deepEqual(booking, { gym: '新馆', mobile: '13900000000', consent: true, lid: 91 })
         await p.close()
+      })
+      await check('馆长新增教练、签发绑定码、排课、停课并拦截重复手机号', async () => {
+        const w = await open('/', '消息与设置', 1280)
+        w.on('dialog', (d) => d.accept())
+        const menu = (t) => exact(w.locator('aside'), t).click()
+        const add = async (name) => {
+          await exact(w, '新增教练').click()
+          await w.locator('section input').first().fill(name)
+          await w.locator('section input[type=tel]').fill('13900000003')
+          await exact(w, '保存并授权').click()
+        }
+        await menu('消息与设置')
+        await add('测试教练')
+        const staff = w.locator('.row').filter({ hasText: '测试教练' })
+        await staff.getByText('签发绑定码').click()
+        await exact(w, '一次性绑定码').waitFor()
+        assert.equal((await w.locator('section h2').innerText()).length, 24)
+        await exact(w, '关闭').click()
+        await menu('经营总览')
+        await w.locator('.fastlane').getByText('新建班次').click()
+        await w.locator('section select').nth(1).selectOption({ label: '测试教练' })
+        await w.locator('section input[type=checkbox]').last().check()
+        await exact(w, '检查冲突并发布').click()
+        await w.locator('section').waitFor({ state: 'hidden' })
+        await menu('排课与班次')
+        const row = w.locator('tbody tr').filter({ hasText: '测试教练' })
+        await row.getByText('查看名单').click()
+        await exact(w, '停课并退回次数').click()
+        await row.getByText('停课').waitFor()
+        await menu('消息与设置')
+        await add('重复号码')
+        await exact(w, '该号码已关联其他教练').waitFor()
+        assert.equal(await w.locator('.row').filter({ hasText: '重复号码' }).count(), 0)
+        await w.close()
       })
       await check('点名册跟随教练选中的日期', async () => {
         const p = await open('/coach/', '工作台')
@@ -265,6 +304,7 @@ export default async function ui(app, pool) {
         await cardAt(a, '18:40').click()
         await click(a, '确认预约')
         await exact(a, '查看预约').waitFor()
+        await capture(a, '预约成功')
         await refresh(c)
         await cardAt(c, '18:40').click()
         const child = c.locator('.item').filter({ hasText: '林小宇' })
@@ -277,6 +317,7 @@ export default async function ui(app, pool) {
         await tick('18:40')
         await child.getByText('签到').click()
         await child.getByText('✓ 已到').waitFor()
+        await capture(c, '学员签到')
         assert.equal(await exact(c, '核对并结课 →').count(), 0)
         await tick('19:40')
         await click(c, '核对并结课 →')
@@ -300,8 +341,43 @@ export default async function ui(app, pool) {
         await a.locator('.note').filter({ hasText: '能独立识别第一个转弯' }).waitFor()
         await click(w, '刷新')
         await exact(w.locator('.metrics'), '1').waitFor()
+        await capture(a, '课后反馈')
         assert.equal(saved, '能独立识别第一个转弯')
         assert.match(await a.locator('.note').first().innerText(), /尝试连续完成两个转弯/)
+      })
+      await check('教练按体验编号签到、撤销并复核到馆，后台同步显示', async () => {
+        const lesson = (
+          await pool.query(
+            "insert into lesson(gym,coach,starts,duration,level,topic,zone,cap,weekday,guest_open) values('新馆',2,'2027-03-10 16:20+08',60,'基础','体验班','蓝线区',2,true,true) returning id",
+          )
+        ).rows[0].id
+        const id = (
+          await pool.query(
+            "insert into lead(source,memo,stage,created,trial_lid) values('小程序体验','访客','已预约',now(),$1) returning id",
+            [lesson],
+          )
+        ).rows[0].id
+        const c = await open('/coach/', '工作台')
+        await cardAt(c, '16:20').click()
+        const guest = c.locator('.item').filter({ hasText: '体验 T' + id })
+        await guest.getByText('签到').click()
+        await guest.getByText('✓ 已到').click()
+        await guest.getByText('签到').click()
+        await guest.getByText('✓ 已到').waitFor()
+        await capture(c, '体验签到')
+        await click(c, '核对并结课 →')
+        await confirm(c)
+        await exact(c, '已结课').waitFor()
+        const w = await open('/', '消息与设置', 1280)
+        await exact(w, '排课与班次').click()
+        await w
+          .locator('tbody tr')
+          .filter({ hasText: '陈教练' })
+          .filter({ hasText: '16:20' })
+          .getByText('查看名单')
+          .click()
+        assert.match(await w.locator('section').innerText(), new RegExp('T' + id + ' · 已到馆'))
+        await capture(w, '后台到课')
       })
     }
     assert.deepEqual(errors, [])

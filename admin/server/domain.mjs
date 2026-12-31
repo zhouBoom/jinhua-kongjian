@@ -35,6 +35,7 @@ export const payload = z
     longitude: z.number().min(-180).max(180).nullable().optional(),
     duration: z.union([z.literal(60), z.literal(90)]).optional(),
     ids: z.array(id).max(8).optional(),
+    guestIds: z.array(id).max(8).optional(),
     address: str.optional(),
     phone: str.optional(),
   })
@@ -402,7 +403,7 @@ export async function domain({ q, one }, demo, user) {
         a.days,
       )
     }
-    if (['check', 'inspect', 'settle', 'feedback'].includes(op)) {
+    if (['check', 'guestCheck', 'inspect', 'settle', 'feedback'].includes(op)) {
       requireRole('coach')
       let l = await lesson(lid)
       invalid(l.coach === uid, '无权管理其他教练的课程', 403)
@@ -423,6 +424,17 @@ export async function domain({ q, one }, demo, user) {
       invalid(l.state === 'open', '该班次已停课或已结课')
       if (op === 'inspect') return q('update lesson set checked=true where id=$1', lid)
       invalid(now >= l.starts, '尚未开课，请先核对时间')
+      if (op === 'guestCheck') {
+        const checked = z.boolean().parse(flag)
+        const guest = await one(
+          "update lead set stage=$1 where id=$2 and trial_lid=$3 and stage in ('已预约','已到馆','未到场') returning id",
+          checked ? '已到馆' : '已预约',
+          tid,
+          lid,
+        )
+        invalid(guest, '未找到本班可点名的体验预约，请刷新核对')
+        return
+      }
       if (op === 'check') {
         invalid(
           await one(
@@ -443,6 +455,17 @@ export async function domain({ q, one }, demo, user) {
           list.every((x) => x.checked === a.ids.includes(x.id)),
         '出勤已变化，请刷新核对',
       )
+      const visits = await q(
+        "select id,stage from lead where trial_lid=$1 and stage in ('已预约','已到馆','已购卡','未到场')",
+        lid,
+      )
+      const present = visits.filter((v) => ['已到馆', '已购卡'].includes(v.stage))
+      invalid(
+        (!visits.length && !a.guestIds?.length) ||
+          (a.guestIds?.length === present.length && present.every((v) => a.guestIds.includes(v.id))),
+        '体验出勤已变化，请刷新核对',
+      )
+      await q("update lead set stage='未到场' where trial_lid=$1 and stage='已预约'", lid)
       await q("update lesson set state='closed' where id=$1", lid)
       for (const b of list) {
         await q('update booking set state=$1 where id=$2', b.checked ? 'attended' : 'missed', b.id)
@@ -629,9 +652,10 @@ export async function domain({ q, one }, demo, user) {
     const lessons = await q(
       `select l.*,u.name teacher,
  ((select count(*) from booking b where b.lid=l.id and b.state in ('booked','attended','missed'))+
- (select count(*) from lead where trial_lid=l.id and stage in ('已预约','已到馆','已购卡')))::int n,
- (select count(*)::int from lead where trial_lid=l.id and stage in ('已预约','已到馆','已购卡')) guests,
- (select count(*)::int from booking b where b.lid=l.id and checked and b.state in ('booked','attended')) arrived,
+ (select count(*) from lead where trial_lid=l.id and stage in ('已预约','已到馆','已购卡','未到场')))::int n,
+ (select count(*)::int from lead where trial_lid=l.id and stage in ('已预约','已到馆','已购卡','未到场')) guests,
+ ((select count(*) from booking b where b.lid=l.id and checked and b.state in ('booked','attended'))+
+ (select count(*) from lead where trial_lid=l.id and stage in ('已到馆','已购卡')))::int arrived,
  (select count(*)::int from queue where lid=l.id) waiting
  from lesson l join users u on u.id=l.coach where ($1::int is null or coach=$1) and starts between $2 and $3 order by starts,l.id`,
       coach ? uid : null,
@@ -667,7 +691,18 @@ export async function domain({ q, one }, demo, user) {
       tickets,
       venues: await q('select * from venue order by id'),
     }
-    if (coach) return s
+    if (coach) {
+      // No contact details or family identifiers are needed for roll call.
+      s.visits = await q(
+        `select a.id,a.trial_lid,a.stage from lead a join lesson l on l.id=a.trial_lid
+         where l.coach=$1 and l.starts between $2 and $3 and a.stage in ('已预约','已到馆','已购卡','未到场')
+         order by a.id`,
+        uid,
+        new Date(+now - 90 * D),
+        new Date(+now + 60 * D),
+      )
+      return s
+    }
     s.queue = await q('select * from queue where $1::int is null or kid=$1 order by id', student ? k : null)
     s.cards = await q(
       'select * from card where $1::int is null or kid=$1 order by ends,id',

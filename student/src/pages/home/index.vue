@@ -402,8 +402,8 @@ async function withdrawVisit() {
       ></view>
       <template v-if="tab === 0">
         <view v-if="s.visit" class="card"
-          >体验 · {{ s.visit.memo }} · {{ s.visit.stage
-          }}<view class="link" @click="withdrawVisit">取消体验</view></view
+          >体验 T{{ s.visit.id }} · {{ s.visit.memo }} · {{ s.visit.stage
+          }}<view v-if="s.visit.cancellable" class="link" @click="withdrawVisit">取消体验</view></view
         >
         <view v-for="v in s.queue" :key="v.id"
           ><view v-if="v.until_at" class="tip" @click="detail(lesson(v.lid))"

@@ -127,7 +127,7 @@ function dial(v) {
         </view>
       </view>
       <view v-if="visit" class="receipt" @click="open('我的体验')"
-        ><text>{{ visit.stage === '咨询' ? '体验意向已登记' : '已预约' }} · {{ visit.memo }}</text
+        ><text>{{ visit.stage === '咨询' ? '体验意向已登记' : visit.stage }} · {{ visit.memo }}</text
         ><text>›</text></view
       >
       <view class="d-title"><text>选一张课程卡</text><view @click="open('课程卡')">全部卡种 ›</view></view>
@@ -319,14 +319,16 @@ function dial(v) {
         <template v-if="pane === '我的体验' && visit">
           <view class="detail"
             ><view class="strong"
-              >{{ visit.stage === '咨询' ? '意向已登记，等待场馆联系' : '已预约' }} · T{{ visit.id }}</view
+              >{{ visit.stage === '咨询' ? '意向已登记，等待场馆联系' : visit.stage }} · T{{ visit.id }}</view
             >{{ visit.memo
             }}<view class="muted">{{
               visit.trial_lid ? '已预留 1 个名额，请到馆出示编号。' : '此记录不占用线上课位。'
             }}</view></view
           >
           <view class="trial" @click="pane = ''">完成</view>
-          <view class="cancel" @click="withdraw">{{ visit.trial_lid ? '取消预约' : '撤回登记' }}</view>
+          <view v-if="visit.cancellable" class="cancel" @click="withdraw">{{
+            visit.trial_lid ? '取消预约' : '撤回登记'
+          }}</view>
         </template>
       </view>
     </view>

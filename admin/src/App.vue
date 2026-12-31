@@ -250,9 +250,14 @@ async function staffAccess(coach, revoke = false) {
     panel.value = ''
     delete f.mobile
     await load()
-    toast(revoke ? '教练登录权限已解除' : '已保存，教练可验证手机号登录')
+    toast(
+      revoke
+        ? '教练登录权限已解除'
+        : config.value.phone
+          ? '已保存，教练可验证手机号登录'
+          : '已保存，请在教练列表签发绑定码',
+    )
   } catch (e) {
-    if (data.op === 'stage') await load().catch(() => {})
     toast(e.message)
   } finally {
     pending.value = false
@@ -303,6 +308,7 @@ const actions = {
   ticket: '提交申请',
   resolve: '审核工单',
   check: '点名',
+  guestCheck: '体验签到',
   inspect: '点检',
   feedback: '课后反馈',
   settle: '结课',
@@ -870,7 +876,7 @@ const actions = {
             <div
               class="row"
               v-for="a in (s.leads || []).filter(
-                (a) => a.trial_lid === l.id && ['已预约', '已到馆', '已购卡'].includes(a.stage),
+                (a) => a.trial_lid === l.id && ['已预约', '已到馆', '已购卡', '未到场'].includes(a.stage),
               )"
             >
               T{{ a.id }} · {{ a.stage }}<button class="ghost" @click="page(6)">体验跟进</button>

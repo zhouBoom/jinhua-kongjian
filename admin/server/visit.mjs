@@ -17,9 +17,12 @@ export async function myVisit(db, visitor, now) {
   if (!visitor) return null
   return (
     (await db.one(
-      `select a.id,a.memo,a.stage,a.trial_lid,l.starts from lead a left join lesson l on l.id=a.trial_lid
-   where a.visitor=$1 and a.stage in ('咨询','已预约') and
-   (case when a.trial_lid is null then a.created>$2::timestamptz-interval '7 days' else l.starts>$2 end)
+      `select a.id,a.memo,a.stage,a.trial_lid,l.starts, (l.starts is null or l.starts>$2::timestamptz) as cancellable from lead a left join lesson l on l.id=a.trial_lid
+   where a.visitor=$1 and (
+    (a.trial_lid is null and a.stage in ('咨询','已预约') and a.created>$2::timestamptz-interval '7 days')
+    or (l.state='open' and a.stage in ('已预约','已到馆','已购卡')
+        and l.starts + l.duration * interval '1 minute' > $2)
+   )
    order by a.id desc limit 1`,
       visitor,
       now,
@@ -70,6 +73,7 @@ export function visitRoutes(app, pool, demo, getToken) {
       const existing = await myVisit(db, visitor, now)
       if (cancel) {
         invalid(existing && existing.id === cancel, '记录已更新，请刷新')
+        invalid(existing.cancellable, '已开课，不能取消体验')
         await db.q("update lead set stage='已取消',mobile=null where id=$1", cancel)
         if (existing.trial_lid) await service.releaseVisit(existing.trial_lid)
       } else {
