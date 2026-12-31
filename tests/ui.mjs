@@ -25,6 +25,83 @@ export default async function ui(app, pool) {
   }
   try {
     if (!process.argv.includes('--journey')) {
+      await check('后台登录页可在桌面与手机使用，密码可切换显示', async () => {
+        const p = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+        p.setDefaultTimeout(4000)
+        await p.route('**/api/config', (route) => route.fulfill({ json: { demo: false, phone: false } }))
+        await p.goto(root)
+        await exact(p, '登录工作台').waitFor()
+        const password = p.locator('#pass')
+        await password.fill('only-a-test')
+        await p.getByLabel('显示密码').click()
+        assert.equal(await password.getAttribute('type'), 'text')
+        await p.getByLabel('隐藏密码').click()
+        assert.equal(await password.getAttribute('type'), 'password')
+        await password.fill('')
+        await password.blur()
+        if (process.env.JH_SHOTS) await p.screenshot({ path: process.env.JH_SHOTS + '/web.png' })
+        await p.setViewportSize({ width: 360, height: 760 })
+        await p.reload()
+        await exact(p, '登录工作台').waitFor()
+        assert.equal(await p.locator('.poster').count(), 1)
+        const action = await p.locator('.signin').boundingBox()
+        assert.ok(action.y + action.height <= 760)
+        assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+        assert.ok(await p.locator('.signin').isVisible())
+        if (process.env.JH_SHOTS) await p.screenshot({ path: process.env.JH_SHOTS + '/web-mobile.png' })
+        await p.close()
+        const w = await open('/', '消息与设置', 1440)
+        if (process.env.JH_SHOTS) await w.screenshot({ path: process.env.JH_SHOTS + '/workbench.png' })
+        await w.close()
+      })
+      await check('未绑定访客能查看课卡、切换场馆、选班并在同意后提交', async () => {
+        const p = await browser.newPage({ viewport: { width: 375, height: 812 } })
+        p.setDefaultTimeout(3500)
+        const info = {
+          today: '2027-03-10',
+          venues: [{ id: '新馆' }, { id: '老馆', address: '测试地址' }],
+          products: [{ id: 'week', name: '新人周卡', u: 2, w: 0, price: 12900, days: 7 }],
+          lessons: [
+            {
+              id: 91,
+              gym: '新馆',
+              level: '启蒙',
+              duration: 60,
+              starts: '2027-03-10T17:30:00+08:00',
+              available: 2,
+              guest_open: true,
+            },
+          ],
+        }
+        let booking
+        await p.route('**/api/login', (r) =>
+          r.fulfill({ json: { role: 'student', needsBinding: true, guestToken: 'test' } }),
+        )
+        await p.route('**/api/discover', (r) => r.fulfill({ json: info }))
+        await p.route('**/api/visit', (r) => {
+          booking = r.request().postDataJSON()
+          return r.fulfill({
+            json: { ...info, visit: { id: 6, stage: '已预约', trial_lid: 91, memo: '新馆 · 17:30' } },
+          })
+        })
+        await p.goto(root + '/student/')
+        await p.locator('.pass').first().click()
+        const sheet = p.locator('.discover .sheet')
+        await sheet.getByText('仅限首购', { exact: false }).waitFor()
+        await sheet.locator('.close').click()
+        await p.locator('.sites').getByText('老馆', { exact: false }).click()
+        await sheet.getByText('测试地址').waitFor()
+        await sheet.locator('.close').click()
+        await p.locator('.discover .session').first().click()
+        await sheet.locator('input').fill('13900000000')
+        await sheet.locator('.trial').click()
+        assert.equal(booking, undefined)
+        await sheet.locator('.consent').click()
+        await sheet.locator('.trial').click()
+        await sheet.getByText('已预留', { exact: false }).waitFor()
+        assert.deepEqual(booking, { gym: '新馆', mobile: '13900000000', consent: true, lid: 91 })
+        await p.close()
+      })
       await check('点名册跟随教练选中的日期', async () => {
         const p = await open('/coach/', '工作台')
         await p.locator('.day').nth(1).click()

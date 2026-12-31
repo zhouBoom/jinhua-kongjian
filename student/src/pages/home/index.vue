@@ -1,4 +1,5 @@
 <script setup>
+import Discover from '../../components/Discover.vue'
 import { onLoad, onShareAppMessage, onShareTimeline } from '@dcloudio/uni-app'
 import { ref, computed, watch } from 'vue'
 import { useMobile, date, hm, ms, stamp, left, pic, slots, sub, toast, ask } from '../../../../shared/mobile'
@@ -15,6 +16,7 @@ const {
   nav,
   kid,
   boot,
+  load,
   reload,
   bind,
   clock,
@@ -304,32 +306,87 @@ function moving() {
   club.value = '两馆'
   nav(1)
 }
+
+const info = ref(null),
+  waiting = ref(false),
+  problem = ref('')
+let requestSeq = 0
+async function refreshGuest(change) {
+  if (waiting.value) return
+  const turn = ++requestSeq
+  waiting.value = true
+  problem.value = ''
+  try {
+    const data = change ? await call('visit', change) : await call('discover')
+    if (turn !== requestSeq) return
+    info.value = data
+    if (change?.cancel) toast('已取消')
+  } catch (e) {
+    if (turn !== requestSeq) return
+    if (!info.value || e.message.includes('登录')) {
+      error.value = e.message
+      info.value = null
+    } else {
+      problem.value = e.message
+      toast(e.message)
+      if (change) info.value = await call('discover').catch(() => info.value)
+    }
+  } finally {
+    if (turn === requestSeq) waiting.value = false
+  }
+}
+watch(unbound, (value) => {
+  if (value) refreshGuest()
+  else {
+    requestSeq++
+    info.value = null
+    waiting.value = false
+  }
+})
+async function withdrawVisit() {
+  if (!s.value.visit || !(await ask('取消体验', '确认取消这条体验记录吗？'))) return
+  try {
+    await call('visit', { cancel: s.value.visit.id })
+    await load()
+    toast('已取消')
+  } catch (e) {
+    toast(e.message)
+  }
+}
 </script>
 <template>
   <view class="screen">
-    <view class="line brand"
+    <Discover
+      v-if="unbound && info"
+      :info="info"
+      :phone="phone"
+      :staff="coachAccess"
+      :waiting="waiting"
+      :problem="problem"
+      @quick="quickLogin"
+      @bind="bind"
+      @coach="enterCoach"
+      @refresh="refreshGuest()"
+      @save="refreshGuest"
+    />
+    <view v-if="s" class="line brand"
       ><view class="flex"><image src="/static/mark.svg" />进化空间</view
       ><view v-if="s || unified" class="flex"
         ><text v-if="unified && coachAccess" class="link" @click="enterCoach">教练工作台</text
         ><text v-if="s && s.demo" class="time" @click="clock">模拟 {{ hm(s.now) }}</text
         ><image v-if="s" class="tap" src="/static/RefreshCw.svg" @click="reload" /></view
     ></view>
-    <view v-if="!s && !unbound && !error" class="card">
+    <view v-if="!s && !info && !error" class="card">
+      <image
+        src="/static/parkour-cover.jpg"
+        mode="widthFix"
+        style="width: 100%; border-radius: 16px; margin-bottom: 14px"
+      />
       <view class="bold">正在登录进化空间…</view>
       <view class="sub">首次连接可能需要几秒钟</view>
     </view>
     <view v-if="error" class="page-error" @click="boot()">{{ error }} · 点击重试</view>
-    <view v-if="unbound || (error && !s)" class="card">
-      <view class="title">欢迎来到进化空间</view>
-      <view class="tip">首次到馆请向馆长领取绑定码。家长绑定孩子后即可约课，教练绑定后进入工作台。</view>
-      <button v-if="unified && phone" class="button" open-type="getPhoneNumber" @getphonenumber="quickLogin">
-        微信手机号快捷登录
-      </button>
-      <view class="button ghost" @click="bind">输入绑定码</view>
-      <view v-if="unified && phone" class="sub"
-        >经你同意，用微信验证的手机号核对教练身份。家长也可直接使用绑定码。</view
-      >
-    </view>
+    <view v-if="error && !s" class="button ghost" @click="bind">重新输入绑定码</view>
     <template v-if="s">
       <view class="line"
         ><view class="flex tap" @click="open('切换学员')"
@@ -344,6 +401,10 @@ function moving() {
             src="/static/Bell.svg" /></view
       ></view>
       <template v-if="tab === 0">
+        <view v-if="s.visit" class="card"
+          >体验 · {{ s.visit.memo }} · {{ s.visit.stage
+          }}<view class="link" @click="withdrawVisit">取消体验</view></view
+        >
         <view v-for="v in s.queue" :key="v.id"
           ><view v-if="v.until_at" class="tip" @click="detail(lesson(v.lid))"
             >候补有位，请在 {{ hm(v.until_at) }} 前确认 ›</view

@@ -1,5 +1,9 @@
 <script setup>
 import { computed, ref, reactive, onMounted, onUnmounted } from 'vue'
+const showPassword = ref(false),
+  connecting = ref(false),
+  loginError = ref(''),
+  revealed = ref(0)
 const menu = [
   '经营总览',
   '排课与班次',
@@ -128,6 +132,7 @@ async function call(path, data) {
   if (!r.ok) {
     if (r.status === 401) {
       s.value = null
+      token = ''
       sessionStorage.removeItem('jh-admin')
       clearInterval(timer)
     }
@@ -143,6 +148,9 @@ async function load() {
   day.value ||= data.today
 }
 async function start() {
+  if (connecting.value) return
+  connecting.value = true
+  loginError.value = ''
   try {
     config.value = await call('config')
     if (!token) {
@@ -158,7 +166,10 @@ async function start() {
     }, 6000)
   } catch (e) {
     token = ''
-    toast(e.message)
+    sessionStorage.removeItem('jh-admin')
+    loginError.value = e.message === 'Failed to fetch' ? '无法连接场馆服务，请检查网络后重试' : e.message
+  } finally {
+    connecting.value = false
   }
 }
 onMounted(start)
@@ -180,12 +191,14 @@ async function submit(data) {
     await load()
     toast('已保存，三端数据已同步')
   } catch (e) {
+    if (data.op === 'stage') await load().catch(() => {})
     toast(e.message)
   } finally {
     pending.value = false
   }
 }
 function page(i) {
+  revealed.value = 0
   tab.value = i
   panel.value = ''
   window.scrollTo(0, 0)
@@ -206,10 +219,18 @@ function show(t, id = null) {
       duration: 60,
       memo: '路线记忆',
       flag: true,
+      guest: false,
     })
   if (t === '场馆设置') {
     const v = s.value.venues.find((v) => v.id === id)
-    Object.assign(f, { gym: id, phone: v.phone, address: v.address, memo: v.guide })
+    Object.assign(f, {
+      gym: id,
+      phone: v.phone,
+      address: v.address,
+      memo: v.guide,
+      latitude: v.latitude,
+      longitude: v.longitude,
+    })
   }
 }
 async function staffAccess(coach, revoke = false) {
@@ -231,6 +252,7 @@ async function staffAccess(coach, revoke = false) {
     await load()
     toast(revoke ? '教练登录权限已解除' : '已保存，教练可验证手机号登录')
   } catch (e) {
+    if (data.op === 'stage') await load().catch(() => {})
     toast(e.message)
   } finally {
     pending.value = false
@@ -297,17 +319,68 @@ const actions = {
 </script>
 <template>
   <div v-if="msg" class="snack">{{ msg }}</div>
-  <form v-if="!s" class="login card" @submit.prevent="start">
-    <img src="/mark.svg" />
-    <h1>进化空间</h1>
-    <p>馆长工作台</p>
-    <input v-model="login" placeholder="账号" autocomplete="username" /><input
-      v-model="password"
-      type="password"
-      placeholder="密码"
-      autocomplete="current-password"
-    /><button>登录</button>
-  </form>
+  <div class="entry" v-if="!s">
+    <div class="poster" aria-hidden="true">
+      <div class="poster-type">
+        <div class="track">EVOLUTION PARKOUR</div>
+        <div class="rally">向前一跃<span>，</span><br /><span>一起进化。</span></div>
+      </div>
+      <div class="poster-foot">PINGLIANG <i></i> CHINA</div>
+    </div>
+    <div class="entry-body">
+      <div class="brand">
+        <img src="/mark.svg" alt="" />
+        <div>进化空间<small>EVOLUTION PARKOUR</small></div>
+      </div>
+      <form class="sign" @submit.prevent="start">
+        <div class="track">STAFF PORTAL</div>
+        <h1>登录工作台</h1>
+        <p>使用馆长或前台账号管理场馆</p>
+        <label for="account">账号</label>
+        <div class="credential">
+          <img src="/UserRound.svg" alt="" /><input
+            id="account"
+            v-model.trim="login"
+            placeholder="请输入账号"
+            autocomplete="username"
+            required
+          />
+        </div>
+        <label for="pass">密码</label>
+        <div class="credential">
+          <svg viewBox="0 0 24 24">
+            <rect x="4" y="10" width="16" height="12" rx="3" />
+            <path d="M7 10V7a5 5 0 1 1 10 0v3M12 15v2" />
+          </svg>
+          <input
+            id="pass"
+            v-model="password"
+            :type="showPassword ? 'text' : 'password'"
+            placeholder="请输入密码"
+            autocomplete="current-password"
+            required
+          />
+          <button
+            type="button"
+            class="reveal"
+            @click="showPassword = !showPassword"
+            :aria-label="showPassword ? '隐藏密码' : '显示密码'"
+          >
+            <svg viewBox="0 0 24 24">
+              <path d="M2 12Q12 -3 22 12Q12 27 2 12Z" />
+              <circle cx="12" cy="12" r="3" />
+              <path v-if="showPassword" d="M3 3L21 21" />
+            </svg>
+          </button>
+        </div>
+        <div class="login-err" role="alert" v-if="loginError">{{ loginError }}</div>
+        <button type="submit" class="signin" :disabled="connecting">
+          {{ connecting ? '连接中…' : '登录' }} <span aria-hidden="true">→</span>
+        </button>
+      </form>
+      <div class="entry-footer"><span>进化空间 · 少儿跑酷运动馆</span><span>甘肃 平凉</span></div>
+    </div>
+  </div>
   <template v-else>
     <header>
       <div class="flex brand">
@@ -351,9 +424,39 @@ const actions = {
         </div>
       </div>
       <template v-if="tab === 0">
+        <div v-if="admin" class="fastlane">
+          <div>
+            <b>场馆工作台</b>
+            <p>
+              {{
+                active.length
+                  ? '当日共 ' + active.length + ' 场课，已预约 ' + sum('n') + ' 人次'
+                  : '当日暂未排课'
+              }}
+            </p>
+          </div>
+          <button @click="show('新建档案')">＋ 新建档案</button>
+          <button @click="page(6)">
+            体验跟进
+            <em v-if="s.leads.some((x) => x.stage === '咨询')">{{
+              s.leads.filter((x) => x.stage === '咨询').length
+            }}</em>
+          </button>
+          <button @click="s.staff.length ? show('新建班次') : show('设置教练手机号')">
+            {{ s.staff.length ? '＋ 新建班次' : '＋ 添加教练' }}
+          </button>
+        </div>
         <div class="metrics">
-          <div class="card tap" v-for="m in metrics" :key="m[0]" @click="page(m[3])">
-            <div class="between">{{ m[0] }}<span>↗</span></div>
+          <div class="card tap" v-for="(m, i) in metrics" :key="m[0]" @click="page(m[3])">
+            <div class="between">
+              <div class="stat-title">
+                <img
+                  alt=""
+                  :src="'/' + ['CalendarDays', 'CalendarCheck', 'Clock', 'ClipboardList'][i] + '.svg'"
+                />{{ m[0] }}
+              </div>
+              <span>↗</span>
+            </div>
             <strong>{{ m[1] }}</strong><small>{{ m[2] }}</small>
           </div>
         </div>
@@ -363,20 +466,21 @@ const actions = {
               <h2>近 7 天预约</h2>
               <span class="pill">{{ gym }}</span>
             </div>
-            <div class="chart">
+            <div class="chart" v-if="chart.some((x) => x.n)">
               <div v-for="v in chart" :key="v.d">
                 {{ v.n }}<i :style="{ height: Math.max(2, (v.n / max) * 108) + 'px' }"></i
                 ><small>{{ v.d.slice(5) }}</small>
               </div>
             </div>
+            <div class="empty trend" v-else><img src="/ChartColumn.svg" alt="" />近 7 天暂无预约记录</div>
           </div>
           <div class="card">
-            <h2>今日待办</h2>
+            <h2>运营待办</h2>
             <div class="row tap" @click="page(4)">
               待处理申请 <b>{{ todo.length }} 件 ›</b>
             </div>
             <div class="row tap" @click="page(1)">
-              待结课 <b>{{ active.filter((v) => v.state === 'open').length }} 场 ›</b>
+              待结课 <b>{{ active.filter((v) => v.state === 'open' && v.starts <= s.now).length }} 场 ›</b>
             </div>
             <div v-if="admin" class="row tap" @click="page(7)">
               操作记录 <b>{{ s.logs.length }} 条 ›</b>
@@ -432,7 +536,9 @@ const actions = {
               <td>{{ span(x) }}</td>
               <td>{{ x.gym }} · {{ x.level }}班</td>
               <td>{{ x.teacher }}</td>
-              <td>{{ x.n }} / {{ x.cap }}</td>
+              <td>
+                {{ x.n }} / {{ x.cap }} <small v-if="x.guests">含访客 {{ x.guests }} 人</small>
+              </td>
               <td>{{ x.waiting }}</td>
               <td>{{ x.arrived }}</td>
               <td>
@@ -442,7 +548,7 @@ const actions = {
             </tr>
           </tbody>
         </table>
-        <div v-if="!lessons.length" class="empty">该日无班次 · 课表范围为近 90 天至未来 60 天</div>
+        <div v-if="!lessons.length" class="empty">所选日期暂无班次</div>
       </div>
       <div v-if="tab === 2" class="card">
         <div class="between">
@@ -601,7 +707,7 @@ const actions = {
                 (x) =>
                   !i ||
                   (i === 1
-                    ? x.stage !== '咨询'
+                    ? !['咨询', '已取消'].includes(x.stage)
                     : i === 2
                       ? ['已到馆', '已购卡'].includes(x.stage)
                       : x.stage === '已购卡'),
@@ -626,14 +732,22 @@ const actions = {
             <tr v-for="v in s.leads" :key="v.id">
               <td>T{{ v.id }}</td>
               <td>{{ v.source }}</td>
-              <td>{{ v.memo }}</td>
+              <td>
+                {{ v.memo }}
+                <button v-if="v.mobile" class="plain" @click="revealed = revealed === v.id ? 0 : v.id">
+                  {{ revealed === v.id ? v.mobile : '查看联系电话' }}
+                </button>
+              </td>
               <td>{{ stamp(v.created) }}</td>
               <td>
                 <select
+                  :disabled="v.stage === '已取消'"
                   :value="v.stage"
                   @change="submit({ op: 'stage', tid: v.id, kind: $event.target.value })"
                 >
-                  <option v-for="t in ['咨询', '已预约', '已到馆', '已购卡', '未到场']">{{ t }}</option>
+                  <option v-for="t in ['咨询', '已预约', '已到馆', '已购卡', '未到场', '已取消']">
+                    {{ t }}
+                  </option>
                 </select>
               </td>
             </tr>
@@ -751,6 +865,17 @@ const actions = {
           <div v-for="v in roster" :key="v.id" class="row">
             {{ v.name }} P{{ v.kid }} <span class="pill">{{ v.checked ? '已到' : label(v) }}</span>
           </div>
+          <div v-if="l.guests">
+            <h2>到馆体验 · {{ l.guests }} 人</h2>
+            <div
+              class="row"
+              v-for="a in (s.leads || []).filter(
+                (a) => a.trial_lid === l.id && ['已预约', '已到馆', '已购卡'].includes(a.stage),
+              )"
+            >
+              T{{ a.id }} · {{ a.stage }}<button class="ghost" @click="page(6)">体验跟进</button>
+            </div>
+          </div>
           <h2>候补队列 · {{ l.waiting }}</h2>
           <div class="row" v-for="v in s.queue.filter((q) => q.lid === l.id)">
             {{ name(v.kid) }} <b>{{ v.until_at ? '保留至 ' + hm(v.until_at) : '等待补位' }}</b>
@@ -787,6 +912,9 @@ const actions = {
             ><label>人数<input type="number" min="1" max="8" v-model.number="f.cap" /></label>
           </div>
           <label><input type="checkbox" v-model="f.flag" /> 开放周卡体验</label>
+          <label v-if="Number(f.duration) === 60"
+            ><input type="checkbox" v-model="f.guest" /> 允许新客直接预约体验（占用班次名额）</label
+          >
           <p>同馆转场预留 10 分钟，跨馆预留 30 分钟。</p>
           <button>检查冲突并发布</button>
         </form>
@@ -824,12 +952,39 @@ const actions = {
         >
         <form
           v-if="panel === '登记咨询' || panel === '场馆设置'"
-          @submit.prevent="submit({ op: f.gym ? 'venue' : 'lead', ...f })"
+          @submit.prevent="
+            submit(
+              f.gym
+                ? { op: 'venue', ...f, latitude: f.latitude || null, longitude: f.longitude || null }
+                : { op: 'lead', ...f },
+            )
+          "
         >
           <template v-if="f.gym"
             ><label>详细地址<input required v-model.trim="f.address" /></label
-            ><label>前台电话<input required v-model.trim="f.phone" /></label></template
-          ><label v-else>来源<input required v-model.trim="f.name" /></label
+            ><label>前台电话<input required v-model.trim="f.phone" /></label>
+            <p>地址、电话和到馆说明对访客可见。填写地图坐标后支持导航。</p>
+            <div class="flex">
+              <label
+                >纬度<input
+                  type="number"
+                  step="any"
+                  min="-90"
+                  max="90"
+                  :required="!!f.longitude"
+                  v-model.number="f.latitude"
+              /></label>
+              <label
+                >经度<input
+                  type="number"
+                  step="any"
+                  min="-180"
+                  max="180"
+                  :required="!!f.latitude"
+                  v-model.number="f.longitude"
+              /></label></div
+          ></template>
+          <label v-else>来源<input required v-model.trim="f.name" /></label
           ><textarea
             required
             v-model.trim="f.memo"

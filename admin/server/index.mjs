@@ -1,3 +1,4 @@
+import { visitRoutes, myVisit } from './visit.mjs'
 import { consumeTicket } from './ticket.mjs'
 import { phoneEnabled, phoneKey, verifiedKey, miniCode } from './wechat.mjs'
 import { issue, attribute, linkFamily } from './referrals.mjs'
@@ -43,6 +44,7 @@ export async function server(pool, demo = false) {
       ref: req.id,
     })
   })
+  visitRoutes(app, pool, demo, getToken)
   app.get('/health', async () => {
     await pool.query('select 1')
     return { ok: true }
@@ -132,11 +134,23 @@ export async function server(pool, demo = false) {
             invalid(current.active, '账号已停用', 403)
             await q('insert into family values($1,$2) on conflict do nothing', current.id, link.kid)
           }
-          if (!current && target === 'student' && role === 'auto')
-            return { role: 'student', needsBinding: true, hasCoach: Boolean(staff) }
+          if (!current && target === 'student' && role === 'auto') {
+            const guestToken = randomBytes(32).toString('hex')
+            await q(
+              "insert into sessions(token,visitor,expires) values($1,$2,now()+interval '8 hours')",
+              hash(guestToken),
+              visitor,
+            )
+            return { role: 'student', needsBinding: true, hasCoach: Boolean(staff), guestToken }
+          }
           invalid(current?.active, '账号未绑定或已停用，请联系馆长', 403)
           const token = randomBytes(32).toString('hex')
-          await q("insert into sessions values($1,$2,now()+interval '8 hours')", hash(token), current.id)
+          await q(
+            "insert into sessions(token,uid,expires,visitor) values($1,$2,now()+interval '8 hours',$3)",
+            hash(token),
+            current.id,
+            visitor,
+          )
           return { token, role: target, hasCoach: Boolean(staff) || target === 'coach' }
         })
       } else if (role === 'admin' && typeof login === 'string' && typeof password === 'string') {
@@ -272,7 +286,16 @@ export async function server(pool, demo = false) {
     const u = await auth(req)
     return transaction(
       pool,
-      async (db) => (await domain(db, demo, u)).state(req.query.kid ? Number(req.query.kid) : undefined),
+      async (db) => {
+        const state = await (
+          await domain(db, demo, u)
+        ).state(req.query.kid ? Number(req.query.kid) : undefined)
+        if (!demo && u.role === 'student') {
+          const entry = await db.one('select visitor from sessions where token=$1', getToken(req))
+          state.visit = await myVisit(db, entry?.visitor, state.now)
+        }
+        return state
+      },
       false,
     )
   })
@@ -348,6 +371,7 @@ export async function server(pool, demo = false) {
       '.css': 'text/css',
       '.svg': 'image/svg+xml',
       '.png': 'image/png',
+      '.jpg': 'image/jpeg',
       '.woff2': 'font/woff2',
       '.ttf': 'font/ttf',
     }

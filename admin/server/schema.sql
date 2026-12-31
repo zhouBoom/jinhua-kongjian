@@ -71,3 +71,12 @@ CREATE TABLE IF NOT EXISTS referral(
  visitor text primary key, code text not null references referral_code, created timestamptz not null default now(),
  guardian int unique references users, kid int unique references child,
  status text not null default '待绑定', rewarded date, gift int unique references card);
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS visitor text;
+ALTER TABLE lesson ADD COLUMN IF NOT EXISTS guest_open boolean NOT NULL DEFAULT false;
+ALTER TABLE lead ADD COLUMN IF NOT EXISTS visitor text;
+ALTER TABLE lead ADD COLUMN IF NOT EXISTS trial_lid int REFERENCES lesson(id);
+ALTER TABLE lead ADD COLUMN IF NOT EXISTS mobile text;
+ALTER TABLE venue ADD COLUMN IF NOT EXISTS latitude double precision;
+ALTER TABLE venue ADD COLUMN IF NOT EXISTS longitude double precision;
+CREATE INDEX IF NOT EXISTS lead_trial ON lead(trial_lid,stage);
+CREATE INDEX IF NOT EXISTS lead_visitor ON lead(visitor,created);

@@ -139,6 +139,45 @@ export async function testWechat(app, pool) {
     await post(app, 'action', walkin, admin, 409)
     assert.equal(await count("ledger where op='推荐赠课'"), 4)
     console.log('✓ 小程序码归属、扫码后延迟绑定、重复扫码保留首次推荐、未到不送、重复结课防重、每月最多四节')
+    {
+      openid = 'visitor-one'
+      const guest = (await login()).guestToken
+      const get = (token, path = 'discover') =>
+        official.inject({ url: '/api/' + path, headers: { authorization: 'Bearer ' + token } })
+      assert.equal((await get(guest, 'state')).statusCode, 401)
+      assert.equal((await get('bad')).statusCode, 401)
+      const lid = (
+        await pool.query(`insert into lesson(gym,coach,starts,duration,level,topic,zone,cap,weekday,guest_open)
+       values('新馆',2,now()+interval '2 day',60,'启蒙','不对外展示','软垫区',1,false,true) returning id`)
+      ).rows[0].id
+      const peek = async (token) => (await get(token)).json()
+      const catalog = await peek(guest)
+      assert(!JSON.stringify(catalog).includes('不对外展示'))
+      assert(!catalog.products.some((p) => p.id === 'gift' || !p.price))
+      const form = { gym: '新馆', mobile: '13900000001', lid, consent: true }
+      await post(official, 'visit', { ...form, consent: false }, guest, 400)
+      await post(official, 'visit', { ...form, gym: '老馆' }, guest, 409)
+      const first = (await post(official, 'visit', form, guest)).visit
+      assert.equal(first.stage, '已预约')
+      await post(official, 'visit', form, guest, 409)
+      openid = 'visitor-two'
+      const second = (await login()).guestToken
+      const view = await peek(second)
+      assert.equal(view.visit, null)
+      assert.equal(view.lessons.find((x) => x.id === lid).available, 0)
+      assert(!JSON.stringify(view).includes(form.mobile))
+      await post(official, 'visit', { cancel: first.id }, second, 409)
+      await post(official, 'visit', form, second, 409)
+      await post(official, 'visit', { cancel: first.id }, guest)
+      assert.equal((await peek(second)).lessons.find((x) => x.id === lid).available, 1)
+      const saved = (
+        await post(official, 'visit', { ...form, lid: undefined, preference: '周末上午' }, second)
+      ).visit
+      assert.equal(saved.stage, '咨询')
+      assert.equal((await peek(second)).lessons.find((x) => x.id === lid).available, 1)
+      await post(official, 'visit', { cancel: saved.id }, second)
+      console.log('✓ 访客可浏览、体验留位、防重复与跨户取消、意向不占座')
+    }
   } finally {
     globalThis.fetch = old
     await official.close()

@@ -155,6 +155,7 @@ export function useMobile(role) {
           toast('已进入学员端，请使用绑定码关联孩子')
           phone.value = false
         }
+        token = login.guestToken
         unbound.value = true
         return
       }

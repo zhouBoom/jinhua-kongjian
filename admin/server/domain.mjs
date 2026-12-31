@@ -30,6 +30,9 @@ export const payload = z
     start: z.iso.date().optional(),
     time: z.iso.time({ precision: -1 }).optional(),
     flag: z.boolean().optional(),
+    guest: z.boolean().optional(),
+    latitude: z.number().min(-90).max(90).nullable().optional(),
+    longitude: z.number().min(-180).max(180).nullable().optional(),
     duration: z.union([z.literal(60), z.literal(90)]).optional(),
     ids: z.array(id).max(8).optional(),
     address: str.optional(),
@@ -89,7 +92,7 @@ export async function domain({ q, one }, demo, user) {
     l.cap -
     (
       await one(
-        `select count(*)::int n from booking where lid=$1 and state in ('booked','attended','missed')`,
+        `select (count(*)+(select count(*) from lead where trial_lid=$1 and stage in ('已预约','已到馆','已购卡')))::int n from booking where lid=$1 and state in ('booked','attended','missed')`,
         l.id,
       )
     ).n
@@ -516,11 +519,13 @@ export async function domain({ q, one }, demo, user) {
       return q('update product set enabled=$1 where id=$2', z.boolean().parse(flag), str.parse(sku))
     if (op === 'venue')
       return q(
-        'update venue set address=$1,phone=$2,guide=$3 where id=$4',
+        'update venue set address=$1,phone=$2,guide=$3,latitude=$5,longitude=$6 where id=$4',
         str.parse(a.address),
         str.parse(a.phone),
         str.parse(memo),
         a.gym,
+        a.latitude ?? null,
+        a.longitude ?? null,
       )
     if (op === 'lead')
       return q(
@@ -529,15 +534,31 @@ export async function domain({ q, one }, demo, user) {
         str.parse(memo),
         now,
       )
-    if (op === 'stage')
-      return q(
-        'update lead set stage=$1 where id=$2',
-        z.enum(['咨询', '已预约', '已到馆', '已购卡', '未到场']).parse(kind),
+    if (op === 'stage') {
+      const item = await one('select * from lead where id=$1 for update', tid)
+      invalid(item && item.stage !== '已取消', '记录已更新，请刷新')
+      const next = z.enum(['咨询', '已预约', '已到馆', '已购卡', '未到场', '已取消']).parse(kind)
+      if (item.trial_lid) {
+        const l = await lesson(item.trial_lid)
+        invalid(
+          l.starts > now
+            ? ['已取消', '已预约'].includes(next)
+            : ['已到馆', '已购卡', '未到场'].includes(next),
+          '请核对上课时间和跟进阶段',
+        )
+      }
+      await q(
+        "update lead set stage=$1,mobile=case when $1='已取消' then null else mobile end where id=$2",
+        next,
         tid,
       )
+      if (next === '已取消' && item.trial_lid) await fill(await lesson(item.trial_lid))
+      return
+    }
     if (op === 'stop') {
       let l = await lesson(lid)
       invalid(l.state === 'open' && l.starts > now, '仅能停开未来课程')
+      await q("update lead set stage='已取消',mobile=null where trial_lid=$1 and stage='已预约'", lid)
       await q("update lesson set state='stopped' where id=$1", lid)
       for (const b of await q("select * from booking where lid=$1 and state='booked'", lid))
         await cancel(b, 'stopped')
@@ -574,7 +595,7 @@ export async function domain({ q, one }, demo, user) {
         )
       }
       return q(
-        'insert into lesson(gym,coach,starts,duration,level,topic,zone,cap,weekday,trial)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+        'insert into lesson(gym,coach,starts,duration,level,topic,zone,cap,weekday,trial,guest_open)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
         gym,
         coach,
         t,
@@ -585,6 +606,7 @@ export async function domain({ q, one }, demo, user) {
         cap,
         gym === '新馆' && wd >= 2 && wd <= 5,
         !!flag && duration === 60,
+        !!a.guest && duration === 60,
       )
     }
     invalid(false, '未知操作', 400)
@@ -606,7 +628,9 @@ export async function domain({ q, one }, demo, user) {
     }
     const lessons = await q(
       `select l.*,u.name teacher,
- (select count(*)::int from booking b where b.lid=l.id and b.state in ('booked','attended','missed')) n,
+ ((select count(*) from booking b where b.lid=l.id and b.state in ('booked','attended','missed'))+
+ (select count(*) from lead where trial_lid=l.id and stage in ('已预约','已到馆','已购卡')))::int n,
+ (select count(*)::int from lead where trial_lid=l.id and stage in ('已预约','已到馆','已购卡')) guests,
  (select count(*)::int from booking b where b.lid=l.id and checked and b.state in ('booked','attended')) arrived,
  (select count(*)::int from queue where lid=l.id) waiting
  from lesson l join users u on u.id=l.coach where ($1::int is null or coach=$1) and starts between $2 and $3 order by starts,l.id`,
@@ -674,7 +698,9 @@ export async function domain({ q, one }, demo, user) {
       s.staff = await q(
         "select id,name,phone_tail,openid is not null as bound from users where active and role='coach' order by id",
       )
-      s.leads = await q('select * from lead order by id desc limit 200')
+      s.leads = await q(
+        'select id,source,memo,stage,created,trial_lid,mobile from lead order by id desc limit 200',
+      )
       s.logs = await q(
         'select a.id,u.name,a.action,a.created,a.target from audit a join users u on a.uid=u.id order by a.id desc limit 100',
       )
@@ -682,5 +708,5 @@ export async function domain({ q, one }, demo, user) {
     }
     return s
   }
-  return { act, state, tick, now }
+  return { act, state, tick, now, releaseVisit: async (lid) => fill(await lesson(lid)) }
 }

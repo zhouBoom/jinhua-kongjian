@@ -203,6 +203,7 @@ async function publish(flag) {
               ></view
             ></view
           >
+          <view v-if="lesson.guests && lesson.state !== 'stopped'" class="tip">另有 {{lesson.guests}} 位体验访客，请与前台核对预约编号。以下名单仅含学员。</view>
           <template v-if="lesson.state !== 'stopped'"
             ><view class="heading line"
               >学员名单
