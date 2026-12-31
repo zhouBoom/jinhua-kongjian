@@ -9,6 +9,7 @@ CREATE TABLE IF NOT EXISTS family(uid int REFERENCES users, kid int REFERENCES c
 CREATE TABLE IF NOT EXISTS venue(id text PRIMARY KEY, address text DEFAULT '', phone text DEFAULT '', guide text DEFAULT '');
 CREATE TABLE IF NOT EXISTS product(id text PRIMARY KEY,name text NOT NULL,price int CHECK(price>0),u int,w int,days int,enabled boolean DEFAULT true);
 INSERT INTO product VALUES ('week','新人周卡',12900,2,0,7,true),('light','轻享月卡',29900,4,1,30,true),('plus','成长月卡',39900,6,2,30,true),('season','续费季卡',109900,18,6,0,true) ON CONFLICT DO NOTHING;
+INSERT INTO product VALUES ('gift','推荐赠课',NULL,0,1,30,false) ON CONFLICT DO NOTHING;
 INSERT INTO venue(id) VALUES('新馆'),('老馆') ON CONFLICT DO NOTHING;
 CREATE TABLE IF NOT EXISTS lesson(
  id serial PRIMARY KEY, gym text REFERENCES venue NOT NULL, coach int REFERENCES users NOT NULL,
@@ -57,3 +58,16 @@ CREATE TABLE IF NOT EXISTS invitation(
  expires timestamptz NOT NULL, used timestamptz,
  CHECK((role='student' and kid is not null and coach is null) or
        (role='coach' and coach is not null and kid is null)));
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS coach_phone_key text;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS phone_tail text;
+CREATE UNIQUE INDEX IF NOT EXISTS coach_phone_unique ON users(coach_phone_key) WHERE role='coach';
+CREATE TABLE IF NOT EXISTS phone_budget(id int primary key check(id=1), used int not null default 0);
+INSERT INTO phone_budget(id) VALUES (1) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS referral_code(
+ code text primary key, uid int not null references users, kid int not null references child,
+ unique(uid,kid), foreign key(uid,kid) references family(uid,kid));
+CREATE TABLE IF NOT EXISTS referral(
+ visitor text primary key, code text not null references referral_code, created timestamptz not null default now(),
+ guardian int unique references users, kid int unique references child,
+ status text not null default '待绑定', rewarded date, gift int unique references card);
