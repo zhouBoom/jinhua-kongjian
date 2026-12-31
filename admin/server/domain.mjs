@@ -69,7 +69,7 @@ export async function domain({ q, one }, demo, user) {
   const requireRole = (...roles) => invalid(roles.includes(role), '当前身份没有操作权限', 403)
   const child = async (k) => {
     const row = await one(
-      'select * from child where id=$1 and exists(select 1 from family where uid=$2 and kid=$1)',
+      'select * from child where id=$1 and exists(select 1 from family where uid=$2 and kid=$1 and revoked is not true)',
       k,
       uid,
     )
@@ -641,7 +641,7 @@ export async function domain({ q, one }, demo, user) {
     const children = coach
       ? []
       : await q(
-          'select * from child where $1::bool or exists(select 1 from family where uid=$2 and kid=child.id) order by id',
+          `select id,name,age,level,limited ${boss ? ',guardian_tail,guardian_uid is not null as phone_bound' : ''} from child where $1::bool or exists(select 1 from family where uid=$2 and kid=child.id and revoked is not true) order by id`,
           !student,
           uid,
         )

@@ -36,6 +36,7 @@ export function useMobile(role) {
   }
   // #endif
   const phone = ref(false),
+    studentReady = ref(false),
     coachAccess = ref(false),
     unbound = ref(false),
     familyOnly = ref(false)
@@ -104,13 +105,19 @@ export function useMobile(role) {
     error.value = ''
   }
   function quickLogin(event) {
-    const code = event.detail?.code
-    if (!code) return toast('未授权手机号，可使用绑定码')
-    boot(undefined, undefined, code)
+    const { code, cloudID, errMsg } = event.detail || {}
+    if (!code && !cloudID)
+      return toast(
+        /deny|cancel/i.test(errMsg || '')
+          ? '已取消授权，可继续浏览'
+          : '微信授权暂不可用，可在「我的」使用备用码',
+      )
+    boot(undefined, undefined, { phoneCode: code, cloudID })
   }
   let authenticating = false
-  async function boot(p, invite, phoneCode) {
+  async function boot(p, invite, grant) {
     if (authenticating || disposed) return
+    const previous = { s: s.value, token, unbound: unbound.value, coach: coachAccess.value }
     authenticating = true
     unbound.value = false
     clearInterval(timer)
@@ -130,9 +137,18 @@ export function useMobile(role) {
       let code
       if (!demo) {
         // #ifdef MP-WEIXIN
-        code = config.cloudLogin
-          ? (await wx.cloud.callFunction({ name: 'jinhua-login' })).result
-          : (await uni.login({ provider: 'weixin' })).code
+        if (grant && !config.phone) throw Error('手机号验证暂不可用，请稍后重试')
+        if (config.cloudLogin) {
+          const result = (
+            await wx.cloud.callFunction({
+              name: 'jinhua-login',
+              data: config.cloudPhone && grant ? grant : {},
+            })
+          ).result
+          if (result?.phoneError) throw Error(result.phoneError)
+          code = result
+        } else code = (await uni.login({ provider: 'weixin' })).code
+        if (grant && !config.cloudPhone && !grant.phoneCode) throw Error('请升级微信后重试')
         // #endif
         if (!code) throw Error('请通过微信登录进化空间')
       }
@@ -142,41 +158,50 @@ export function useMobile(role) {
         persona,
         code,
         invite,
-        phoneCode,
+        phoneCode: config.cloudPhone ? undefined : grant?.phoneCode,
         ref,
-        familyOnly: familyOnly.value && !phoneCode,
+        familyOnly: familyOnly.value && !grant,
       })
       if (ref && uni.getStorageSync('jh-ref') === ref) uni.removeStorageSync('jh-ref')
       if (disposed) return
       if (auto && login.role === 'coach') return uni.reLaunch({ url: '/pages/coach/index' })
-      coachAccess.value = demo || !!login.hasCoach
-      if (login.needsBinding) {
-        if (phoneCode) {
-          toast('已进入学员端，请使用绑定码关联孩子')
-          phone.value = false
-        }
+      coachAccess.value = (demo && !login.guestToken) || !!login.hasCoach
+      studentReady.value = !!login.studentReady
+      if (login.guestToken) {
+        if (grant && studentReady.value) toast('已登录学员端，可预约体验课')
         token = login.guestToken
         unbound.value = true
         return
       }
+      kid.value = 0
       token = login.token
       await load()
       if (disposed) return
-      timer = setInterval(() => {
-        if (!busy.value && !panel.value)
-          load().catch((e) => {
-            if (e.message === '登录已过期') {
-              clearInterval(timer)
-              s.value = null
-            }
-            error.value = e.message
-          })
-      }, 5000)
+      resume()
     } catch (e) {
-      error.value = e.message || '微信登录暂时不可用，请稍后重试'
+      if ((grant || invite) && previous.token && !disposed) {
+        token = previous.token
+        s.value = previous.s
+        unbound.value = previous.unbound
+        coachAccess.value = previous.coach
+        if (s.value) resume()
+        toast(e.message || '授权暂不可用，请稍后重试')
+      } else error.value = e.message || '微信登录暂时不可用，请稍后重试'
     } finally {
       authenticating = false
     }
+  }
+  function resume() {
+    timer = setInterval(() => {
+      if (!busy.value && !panel.value)
+        load().catch((e) => {
+          if (e.message === '登录已过期') {
+            clearInterval(timer)
+            s.value = null
+          }
+          error.value = e.message
+        })
+    }, 5000)
   }
   async function send(action, msg = '已更新', stay = false) {
     if (busy.value) return false
@@ -249,6 +274,7 @@ export function useMobile(role) {
   return {
     s,
     phone,
+    studentReady,
     coachAccess,
     familyOnly,
     unbound,

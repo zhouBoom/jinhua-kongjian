@@ -233,6 +233,35 @@ function show(t, id = null) {
     })
   }
 }
+const selectedChild = computed(() => s.value?.children.find((x) => x.id === selected.value))
+async function guardianAccess(kid = null, revoke = false) {
+  if (pending.value) return
+  const label = kid ? name(kid) : f.name
+  if (
+    !confirm(
+      revoke
+        ? '确认解除 ' + label + ' 的手机号关联？该号码关联的微信将无法再查看此档案。'
+        : '已核实 ' +
+            label +
+            ' 的监护人手机号为 ' +
+            f.mobile +
+            '？授权后可查看孩子的课卡与记录。换号会解除原手机号关联。',
+    )
+  )
+    return
+  pending.value = true
+  try {
+    await call('guardian-access', { kid, name: f.name, level: f.level, age: f.age, phone: f.mobile, revoke })
+    panel.value = ''
+    delete f.mobile
+    await load()
+    toast(revoke ? '已解除手机号关联' : '已保存，家长可用微信手机号登录')
+  } catch (e) {
+    toast(e.message)
+  } finally {
+    pending.value = false
+  }
+}
 async function staffAccess(coach, revoke = false) {
   if (pending.value) return
   const label = s.value.staff.find((u) => u.id === coach)?.name || f.name
@@ -295,6 +324,8 @@ function decide(flag) {
   submit({ op: 'resolve', tid: ticket.value.id, flag, memo: f.memo })
 }
 const actions = {
+  guardianPhone: '登记监护人手机号',
+  guardianRevoke: '解除监护人手机号',
   staffPhone: '设置教练手机号',
   staffRevoke: '解除教练登录',
   confirmTrial: '确认线下首课',
@@ -836,7 +867,12 @@ const actions = {
           <p>请先核实手机归属。保存后仅显示末四位。{{ s.demo ? '演示环境请用虚构号码。' : '' }}</p>
           <button :disabled="pending">保存并授权</button>
         </form>
-        <form v-if="panel === '新建档案'" @submit.prevent="invite(f.role)">
+        <form
+          v-if="panel === '新建档案'"
+          @submit.prevent="
+            f.backup ? invite(f.role) : f.role === 'coach' ? staffAccess(null) : guardianAccess()
+          "
+        >
           <label
             >身份<select v-model="f.role">
               <option value="student">学员</option>
@@ -854,7 +890,18 @@ const actions = {
             ></template
           >
           <p v-if="s.demo">联调环境请仅录入虚构信息。</p>
-          <button>建档并生成绑定码</button>
+          <label v-if="!f.backup"
+            >{{ f.role === 'coach' ? '教练本人手机号' : '监护人手机号'
+            }}<input
+              type="tel"
+              v-model.trim="f.mobile"
+              required
+              maxlength="11"
+              pattern="1[3-9][0-9]{9}"
+              placeholder="微信授权时使用的手机号"
+          /></label>
+          <label><input type="checkbox" v-model="f.backup" />暂不登记手机号，使用备用绑定码</label>
+          <button :disabled="pending">{{ f.backup ? '建档并生成备用码' : '保存档案' }}</button>
         </form>
         <template v-if="panel === '一次性绑定码'"
           ><h2>{{ f.code }}</h2>
@@ -929,7 +976,41 @@ const actions = {
           <div v-for="c in cards(selected)" class="row">
             {{ sku(c.sku) }} 至 {{ c.ends }}<b>通用 {{ c.u }} · 周内 {{ c.w }}</b>
           </div>
-          <button v-if="admin" @click="invite('student', selected)">签发监护人绑定码</button>
+          <template v-if="admin">
+            <h2>监护人登录</h2>
+            <p>
+              {{
+                selectedChild?.guardian_tail
+                  ? '尾号 ' +
+                    selectedChild.guardian_tail +
+                    (selectedChild.phone_bound ? ' · 已关联微信' : ' · 待微信验证')
+                  : '尚未登记手机号'
+              }}
+            </p>
+            <form @submit.prevent="guardianAccess(selected)">
+              <label
+                >监护人手机号<input
+                  type="tel"
+                  v-model.trim="f.mobile"
+                  required
+                  maxlength="11"
+                  pattern="1[3-9][0-9]{9}"
+                  placeholder="请输入 11 位手机号"
+              /></label>
+              <button :disabled="pending">
+                {{ selectedChild?.guardian_tail ? '更新手机号' : '登记手机号' }}
+              </button>
+              <button
+                v-if="selectedChild?.guardian_tail"
+                type="button"
+                class="ghost"
+                @click="guardianAccess(selected, true)"
+              >
+                解除手机号关联
+              </button>
+            </form>
+            <button class="plain" @click="invite('student', selected)">备用方式 · 签发监护人绑定码</button>
+          </template>
           <h2>预约记录</h2>
           <div
             class="row tap"

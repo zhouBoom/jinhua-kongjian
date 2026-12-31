@@ -1,7 +1,8 @@
 import { visitRoutes, myVisit } from './visit.mjs'
 import { consumeTicket } from './ticket.mjs'
-import { phoneEnabled, phoneKey, verifiedKey, miniCode } from './wechat.mjs'
-import { issue, attribute, linkFamily } from './referrals.mjs'
+import { phoneEnabled, reservePhone, phoneKey, verifiedKey, miniCode } from './wechat.mjs'
+import { saveGuardian, studentAccount } from './guardian.mjs'
+import { issue, attribute } from './referrals.mjs'
 import Fastify from 'fastify'
 import { readdirSync, readFileSync } from 'node:fs'
 import { extname, join } from 'node:path'
@@ -51,9 +52,16 @@ export async function server(pool, demo = false) {
   })
   app.get('/api/config', async () => ({
     demo,
+    cloudPhone: !demo && !!process.env.JH_LOGIN_KEY && process.env.WX_CLOUD_PHONE === '1',
     cloudLogin: !demo && !!process.env.JH_LOGIN_KEY,
     phone: !demo && (await phoneEnabled(pool)),
   }))
+  app.post('/api/phone-reserve', { config: { rateLimit: { max: 20, timeWindow: 60000 } } }, async (req) => {
+    invalid(!demo && process.env.WX_CLOUD_PHONE === '1', '手机号验证未开启', 403)
+    await consumeTicket(pool, req.body?.ticket, 'reserve')
+    await reservePhone(pool)
+    return { ok: true }
+  })
   app.post(
     '/api/login',
     { config: { rateLimit: { max: demo ? 300 : 12, timeWindow: 60000 } } },
@@ -72,9 +80,16 @@ export async function server(pool, demo = false) {
         const appid = process.env.WX_APPID,
           secret = process.env.WX_SECRET
         invalid(typeof code === 'string', '请使用微信登录', 401)
-        let openid
+        let openid, proof
         if (process.env.JH_LOGIN_KEY) {
-          openid = await consumeTicket(pool, code)
+          const ticket = await consumeTicket(pool, code)
+          openid = ticket.openid
+          proof = ticket.phone
+          invalid(
+            !proof || (process.env.WX_CLOUD_PHONE === '1' && role === 'auto' && !invite && !phoneCode),
+            '请重新授权',
+            403,
+          )
         } else {
           invalid(appid && secret, '请配置微信登录', 503)
           const url = new URL('https://api.weixin.qq.com/sns/jscode2session')
@@ -85,10 +100,16 @@ export async function server(pool, demo = false) {
         }
         const visitor = hash(appid + ':' + openid)
         if (ref) await transaction(pool, (db) => attribute(db, visitor, ref, openid))
-        const key = phoneCode && role === 'auto' ? await verifiedKey(pool, phoneCode) : null
+        invalid(!phoneCode || (!invite && !proof && !!secret && role === 'auto'), '请重新授权', 403)
+        const key = proof || (phoneCode ? await verifiedKey(pool, phoneCode) : null)
         return transaction(pool, async (db) => {
           const { one, q } = db
           let staff = await one("select * from users where role='coach' and openid=$1 and active", openid)
+          if (staff && key && staff.coach_phone_key !== key) {
+            await q('update users set openid=null where id=$1', staff.id)
+            await q('delete from sessions where uid=$1', staff.id)
+            staff = null
+          }
           if (!staff && key) {
             staff = await one(
               "update users set openid=$1 where role='coach' and coach_phone_key=$2 and openid is null and active returning *",
@@ -111,10 +132,17 @@ export async function server(pool, demo = false) {
           const target =
             link?.role ||
             (role === 'auto' ? (staff && req.body.familyOnly !== true ? 'coach' : 'student') : role)
-          let current =
-            target === 'coach'
-              ? staff
-              : await one("select * from users where role='student' and openid=$1", openid)
+          const family =
+            target === 'student' || key
+              ? await studentAccount(db, {
+                  openid,
+                  key,
+                  visitor,
+                  staff,
+                  inviteKid: link?.role === 'student' ? link.kid : null,
+                })
+              : {}
+          let current = target === 'coach' ? staff : family.user
           if (link && target === 'coach') {
             invalid(!current, '微信已绑定教练')
             current = await one(
@@ -123,25 +151,21 @@ export async function server(pool, demo = false) {
               link.coach,
             )
             invalid(current, '教练已绑定或停用')
-          } else if (link) {
-            if (!current) {
-              current = await one(
-                "insert into users(name,role,openid) values('监护人','student',$1) returning *",
-                openid,
-              )
-              if (!staff) await linkFamily(db, visitor, current.id, link.kid)
-            }
-            invalid(current.active, '账号已停用', 403)
-            await q('insert into family values($1,$2) on conflict do nothing', current.id, link.kid)
           }
-          if (!current && target === 'student' && role === 'auto') {
+          if (!family.linked && target === 'student' && role === 'auto') {
             const guestToken = randomBytes(32).toString('hex')
             await q(
               "insert into sessions(token,visitor,expires) values($1,$2,now()+interval '8 hours')",
               hash(guestToken),
               visitor,
             )
-            return { role: 'student', needsBinding: true, hasCoach: Boolean(staff), guestToken }
+            return {
+              role: 'student',
+              studentReady: !!current,
+              needsBinding: !current,
+              hasCoach: Boolean(staff),
+              guestToken,
+            }
           }
           invalid(current?.active, '账号未绑定或已停用，请联系馆长', 403)
           const token = randomBytes(32).toString('hex')
@@ -180,6 +204,7 @@ export async function server(pool, demo = false) {
     invalid(user, '登录已过期', 401)
     return user
   }
+  app.post('/api/guardian-access', async (req) => saveGuardian(pool, await auth(req), req.body || {}, demo))
   app.post('/api/staff-access', async (req) => {
     const admin = await auth(req)
     invalid(admin.role === 'admin', '仅馆长可配置教练', 403)

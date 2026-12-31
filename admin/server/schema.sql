@@ -80,3 +80,8 @@ ALTER TABLE venue ADD COLUMN IF NOT EXISTS latitude double precision;
 ALTER TABLE venue ADD COLUMN IF NOT EXISTS longitude double precision;
 CREATE INDEX IF NOT EXISTS lead_trial ON lead(trial_lid,stage);
 CREATE INDEX IF NOT EXISTS lead_visitor ON lead(visitor,created);
+ALTER TABLE child ADD COLUMN IF NOT EXISTS guardian_phone_key text;
+ALTER TABLE child ADD COLUMN IF NOT EXISTS guardian_tail text;
+ALTER TABLE child ADD COLUMN IF NOT EXISTS guardian_uid int REFERENCES users;
+ALTER TABLE family ADD COLUMN IF NOT EXISTS revoked boolean;
+CREATE INDEX IF NOT EXISTS guardian_lookup ON child(guardian_phone_key) WHERE guardian_phone_key IS NOT NULL;

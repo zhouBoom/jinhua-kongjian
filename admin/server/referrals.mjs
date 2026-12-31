@@ -3,7 +3,7 @@ import { invalid } from './domain.mjs'
 export async function issue({ one }, uid, kid) {
   const link = await one(
     `insert into referral_code(code,uid,kid)
-    select $1,uid,kid from family where uid=$2 and kid=$3
+    select $1,uid,kid from family where uid=$2 and kid=$3 and revoked is not true
     on conflict(uid,kid) do update set uid=excluded.uid returning code`,
     randomBytes(12).toString('hex'),
     uid,
@@ -16,7 +16,7 @@ export async function attribute({ q }, visitor, code, openid) {
   if (typeof code !== 'string' || !/^[a-f0-9]{24}$/.test(code)) return
   await q(
     `insert into referral(visitor,code) select $1,r.code from referral_code r
-    join users u on u.id=r.uid where r.code=$2 and u.active and u.openid is distinct from $3
+    join users u on u.id=r.uid where r.code=$2 and u.active and exists(select 1 from family f where f.uid=r.uid and f.kid=r.kid and f.revoked is not true) and u.openid is distinct from $3
     and not exists(select 1 from users where openid=$3)
     on conflict(visitor) do nothing`,
     visitor,
@@ -38,7 +38,7 @@ export async function linkFamily({ q }, visitor, guardian, kid) {
 export async function reward({ one, q }, kid, today, now) {
   const r = await one(
     `select r.visitor,c.uid,c.kid from referral r join referral_code c using(code)
-    join users u on u.id=c.uid where r.kid=$1 and r.status='待首课' and u.active
+    join users u on u.id=c.uid where r.kid=$1 and r.status='待首课' and u.active and exists(select 1 from family f where f.uid=c.uid and f.kid=c.kid and f.revoked is not true)
     and not exists(select 1 from family f where (f.uid=c.uid and f.kid=$1) or (f.uid=r.guardian and f.kid=c.kid))`,
     kid,
   )

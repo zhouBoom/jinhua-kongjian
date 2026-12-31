@@ -21,6 +21,7 @@ const {
   bind,
   clock,
   phone,
+  studentReady,
   quickLogin,
   coachAccess,
   unbound,
@@ -360,6 +361,7 @@ async function withdrawVisit() {
       v-if="unbound && info"
       :info="info"
       :phone="phone"
+      :ready="studentReady"
       :staff="coachAccess"
       :waiting="waiting"
       :problem="problem"
@@ -386,7 +388,7 @@ async function withdrawVisit() {
       <view class="sub">首次连接可能需要几秒钟</view>
     </view>
     <view v-if="error" class="page-error" @click="boot()">{{ error }} · 点击重试</view>
-    <view v-if="error && !s" class="button ghost" @click="bind">重新输入绑定码</view>
+    <view v-if="error && !s" class="button ghost" @click="bind">备用方式 · 输入绑定码</view>
     <template v-if="s">
       <view class="line"
         ><view class="flex tap" @click="open('切换学员')"
@@ -572,7 +574,7 @@ async function withdrawVisit() {
             open-type="getPhoneNumber"
             @getphonenumber="quickLogin"
           >
-            验证教练手机号
+            重新匹配微信手机号
           </button>
         </view>
         <view class="heading line"
@@ -756,7 +758,7 @@ async function withdrawVisit() {
             ><view v-else class="sub">暂不可在线开卡</view></template
           >
           <template v-if="panel === '切换学员'"
-            ><view v-if="!s.demo" class="item" @click="bind">绑定其他孩子 ›</view
+            ><view v-if="!s.demo" class="item" @click="bind">备用绑定码 · 添加孩子 ›</view
             ><view v-for="x in s.children" :key="x.id" class="item" @click="switchKid(x.id)"
               >{{ x.name }} · {{ x.age }} 岁 {{ x.level }}班
               <text>{{ kid === x.id ? '当前' : '切换' }}</text></view

@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import vm from 'node:vm'
+
+// Exercise the deployed cloud handler with a simulated WeChat runtime and the real API/database.
+export async function phoneFlow({ official, post, admin, student }) {
+  const env = process.env,
+    prev = { ...env }
+  Object.assign(env, {
+    JH_LOGIN_KEY: randomUUID(),
+    JH_MINI_ID: env.WX_APPID,
+    WX_CLOUD_PHONE: '1',
+    WX_PHONE_LIMIT: '20',
+    JH_API_ORIGIN: 'https://test.invalid',
+  })
+  try {
+    let OPENID = 'ordinary',
+      phone = '13900000123'
+    const info = () => ({ watermark: { appid: env.WX_APPID }, countryCode: '86', purePhoneNumber: phone })
+    const runtime = {
+      init() {},
+      getWXContext: () => ({ APPID: env.WX_APPID, OPENID }),
+      getOpenData: async ({ list }) => ({
+        list: list.map((id) => ({ data: id === 'trusted' ? info() : {} })),
+      }),
+      openapi: {
+        phonenumber: {
+          getPhoneNumber: async ({ code }) => ({ phoneInfo: code === 'verified' ? info() : null }),
+        },
+      },
+    }
+    const load = createRequire(import.meta.url)
+    const entry = {}
+    const fetch = async (url, { body }) => {
+      const data = await post(official, 'phone-reserve', JSON.parse(body))
+      return Response.json(data)
+    }
+    vm.runInNewContext(readFileSync(new URL('../functions/jinhua-login/index.js', import.meta.url), 'utf8'), {
+      exports: entry,
+      process: { env },
+      require: (name) => (name === 'wx-server-sdk' ? runtime : load(name)),
+      Buffer,
+      fetch,
+      URL,
+      AbortSignal,
+    })
+    const login = async (event = {}, extra = {}, status) =>
+      post(official, 'login', { role: 'auto', code: await entry.main(event), ...extra }, null, status)
+    const verify = () => login({ cloudID: 'trusted' })
+    const state = async (token, status = 200) => {
+      const res = await official.inject({ url: '/api/state', headers: { authorization: 'Bearer ' + token } })
+      assert.equal(res.statusCode, status)
+      return res.json()
+    }
+    const save = (data, who = admin, status) => post(official, 'guardian-access', data, who, status)
+    assert((await entry.main({ cloudID: 'unknown', phone })).phoneError)
+    const code = await entry.main({ phoneCode: 'verified' })
+    assert(!Buffer.from(code.split('.')[0], 'base64url').toString().includes(phone))
+    const first = await login({}, { code })
+    assert(first.studentReady && !first.needsBinding && first.guestToken)
+    await login({}, { code }, 401)
+    assert((await login()).studentReady)
+    const child = { name: '测试学员', age: 6, level: '基础', phone }
+    await save(child, student, 403)
+    const { id } = await save(child)
+    const sibling = await save({ ...child, name: '同一家庭' })
+    const member = await verify()
+    const kids = (await state(member.token)).children
+    assert.deepEqual(
+      kids.map((x) => x.id),
+      [id, sibling.id],
+    )
+    assert(!JSON.stringify(kids).includes('guardian_'))
+    assert.equal((await state(admin)).children.find((x) => x.id === id).guardian_tail, phone.slice(-4))
+    await post(official, 'referral', { kid: id }, member.token)
+    OPENID = 'different-wx'
+    assert((await verify()).guestToken)
+    await save({ kid: id, revoke: true })
+    await state(member.token, 401)
+    OPENID = 'ordinary'
+    assert.deepEqual(
+      (await state((await login()).token)).children.map((x) => x.id),
+      [sibling.id],
+    )
+    await post(official, 'staff-access', { phone, name: '双身份' }, admin)
+    assert.equal((await login({ phone }, { phone })).role, 'student')
+    assert.equal((await verify()).role, 'coach')
+    assert.equal((await login()).role, 'coach')
+    assert.equal((await login({}, { familyOnly: true })).role, 'student')
+    phone = '13900000456'
+    assert.equal((await verify()).role, 'student')
+    assert.equal((await login()).role, 'student')
+    await save({ kid: id, phone })
+    OPENID = 'new-parent'
+    assert.equal((await state((await verify()).token)).children[0].id, id)
+    console.log('✓ 云函数模拟手机号授权、默认学员、同户多孩、换号撤权、教练双身份、票据防重放')
+  } finally {
+    for (const key of ['JH_LOGIN_KEY', 'JH_MINI_ID', 'WX_CLOUD_PHONE', 'WX_PHONE_LIMIT', 'JH_API_ORIGIN']) {
+      if (prev[key] === undefined) delete env[key]
+      else env[key] = prev[key]
+    }
+  }
+}

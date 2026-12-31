@@ -42,12 +42,19 @@ export async function verifiedKey(pool, code) {
   invalid(typeof code === 'string' && code.length > 0 && code.length < 512, '请重新授权手机号', 400)
   invalid(await phoneEnabled(pool), '手机号验证暂不可用，请用绑定码', 409)
   const token = await wxToken()
+  await reservePhone(pool)
+  return exchangePhone(token, code)
+}
+export async function reservePhone(pool) {
+  invalid(await phoneEnabled(pool), '手机号验证暂不可用', 409)
   // A shared, cumulative cap. Reserve before calling WeChat, including ambiguous failures.
   const reserved = await pool.query(
     'update phone_budget set used=used+1 where id=1 and used<$1 returning used',
     [Number(process.env.WX_PHONE_LIMIT)],
   )
-  invalid(reserved.rowCount, '验证次数已达上限，请用绑定码', 409)
+  invalid(reserved.rows.length, '验证次数已达上限，请用绑定码', 409)
+}
+async function exchangePhone(token, code) {
   const data = await (
     await wxPost('wxa/business/getuserphonenumber?access_token=' + encodeURIComponent(token), { code })
   ).json()

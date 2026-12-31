@@ -456,3 +456,32 @@
     margin-top: -16px;
   }
 }
+
+.bottom .instant,
+.sheet .instant {
+  margin: 0;
+  padding: 0 8px;
+  line-height: 1.4;
+  font-weight: 600;
+  font-size: 14px;
+  width: auto;
+}
+.instant::after {
+  border: none;
+}
+.backup {
+  font-size: 13px;
+  color: #42665c;
+  text-align: center;
+  padding: 18px 0 8px;
+}
+@media (max-width: 350px) {
+  .bottom {
+    gap: 6px;
+    padding-left: 8px;
+    padding-right: 8px;
+  }
+  .bottom .instant {
+    font-size: 13px;
+  }
+}

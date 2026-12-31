@@ -78,6 +78,7 @@ export default async function ui(app, pool) {
             },
           ],
         }
+        await p.route('**/api/config', (r) => r.fulfill({ json: { demo: true, phone: true } }))
         let booking
         await p.route('**/api/login', (r) =>
           r.fulfill({ json: { role: 'student', needsBinding: true, guestToken: 'test' } }),
@@ -90,6 +91,11 @@ export default async function ui(app, pool) {
           })
         })
         await p.goto(root + '/student/')
+        await p.locator('.bottom').getByText('微信手机号一键登录').waitFor()
+        assert.equal(await p.getByText('输入绑定码', { exact: false }).count(), 0)
+        await p.locator('.dock').getByText('我的').click()
+        await p.locator('.backup').waitFor()
+        await p.locator('.sheet .close').click()
         await p.locator('.pass').first().click()
         const sheet = p.locator('.discover .sheet')
         await sheet.getByText('仅限首购', { exact: false }).waitFor()
@@ -106,6 +112,23 @@ export default async function ui(app, pool) {
         await sheet.getByText('已预留', { exact: false }).waitFor()
         assert.deepEqual(booking, { gym: '新馆', mobile: '13900000000', consent: true, lid: 91 })
         await p.close()
+      })
+      await check('后台手机号建档、显示尾号、解除关联，默认不签发备用码', async () => {
+        const w = await open('/', '消息与设置', 1280)
+        w.on('dialog', (d) => d.accept())
+        await exact(w.locator('aside'), '学员管理').click()
+        await w.getByText('新建学员或教练', { exact: false }).click()
+        await w.locator('section input').first().fill('手机号测试')
+        await w.locator('section input[type=tel]').fill('13900001234')
+        await exact(w, '保存档案').click()
+        const detail = w.locator('tr').filter({ hasText: '手机号测试' }).getByText('查看档案')
+        await detail.click()
+        await w.getByText('尾号 1234', { exact: false }).waitFor()
+        await exact(w, '解除手机号关联').click()
+        await w.locator('section').waitFor({ state: 'hidden' })
+        await detail.click()
+        await exact(w, '尚未登记手机号').waitFor()
+        await w.close()
       })
       await check('馆长新增教练、签发绑定码、排课、停课并拦截重复手机号', async () => {
         const w = await open('/', '消息与设置', 1280)

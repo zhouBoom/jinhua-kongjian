@@ -1,7 +1,14 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { date, stamp, slots, toast, ask } from '../../../shared/mobile'
-const props = defineProps({ info: Object, phone: Boolean, staff: Boolean, waiting: Boolean, problem: String })
+const props = defineProps({
+  info: Object,
+  phone: Boolean,
+  ready: Boolean,
+  staff: Boolean,
+  waiting: Boolean,
+  problem: String,
+})
 const emit = defineEmits(['bind', 'quick', 'coach', 'save', 'refresh'])
 const pane = ref(''),
   gym = ref('新馆'),
@@ -15,7 +22,7 @@ const actions = [
   ['一周课表', 'CalendarDays'],
   ['课程卡', 'WalletCards'],
   ['到馆指引', 'MapPin'],
-  ['会员入口', 'UserRound'],
+  ['我的', 'UserRound'],
 ]
 const labels = ['周二至周五', '周末上午', '周末下午', '时间灵活']
 const days = computed(() =>
@@ -185,8 +192,17 @@ function dial(v) {
       </view>
     </view>
     <view class="bottom">
-      <view class="entry-link" @click="open('会员入口')">{{ staff ? '教练工作台' : '学员 / 教练入口' }}</view>
-      <view class="trial" @click="book()"
+      <button
+        v-if="phone && !ready && !staff"
+        class="trial instant"
+        open-type="getPhoneNumber"
+        @getphonenumber="emit('quick', $event)"
+      >
+        微信手机号一键登录
+      </button>
+      <view v-else-if="staff" class="entry-link" @click="emit('coach')">教练工作台</view>
+      <view v-else class="entry-link" @click="open('我的')">{{ ready ? '我的学员账号' : '登录帮助' }}</view>
+      <view :class="phone && !ready && !staff ? 'entry-link' : 'trial'" @click="book()"
         >{{ visit ? planName : hasSlots ? '预约体验课' : '登记体验意向' }} <text>→</text></view
       >
     </view>
@@ -239,22 +255,27 @@ function dial(v) {
           >
           <view v-if="!hasSlots" class="trial" @click="book()">{{ planName }}</view>
         </template>
-        <template v-if="pane === '会员入口'">
+        <template v-if="pane === '我的'">
           <view v-if="staff" class="trial" @click="emit('coach')">进入教练工作台</view>
-          <view class="detail"
-            ><view class="strong">已通过微信登录</view
-            >首次使用请向场馆领取绑定码，绑定孩子后即可约课。教练绑定后自动进入工作台。</view
-          >
+          <view class="detail">
+            <view class="strong">{{ ready ? '学员账号已登录' : staff ? '学员端' : '登录进化空间' }}</view>
+            {{
+              ready
+                ? '暂未关联孩子，可以先预约体验课。如果已有课卡，请确认馆内登记的监护人手机号，再重新匹配。'
+                : '已登记的教练自动进入工作台，其他用户进入学员端。家长用馆内登记的手机号即可查看孩子的课卡。'
+            }}
+          </view>
+          <view v-if="visit" class="session" @click="open('我的体验')">查看我的体验 ›</view>
           <button
-            v-if="phone"
-            class="trial"
+            v-if="phone && !staff"
+            class="trial instant"
             open-type="getPhoneNumber"
             @getphonenumber="emit('quick', $event)"
           >
-            微信手机号快捷登录
+            {{ ready ? '重新匹配微信手机号' : '微信手机号一键登录' }}
           </button>
-          <view v-if="phone" class="muted">授权后仅用于匹配馆内已登记的教练手机号。</view>
-          <view class="trial" @click="emit('bind')">输入绑定码</view>
+          <view v-else-if="!staff" class="muted">手机号验证暂不可用，可继续浏览或使用备用码。</view>
+          <view class="backup" @click="emit('bind')">备用方式 · 输入绑定码 ›</view>
         </template>
         <template v-if="pane === '到馆指引' || pane === '到馆体验'">
           <view class="segments"

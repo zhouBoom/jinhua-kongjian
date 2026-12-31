@@ -177,6 +177,7 @@ export async function testWechat(app, pool) {
       assert.equal((await peek(second)).lessons.find((x) => x.id === lid).available, 1)
       await post(official, 'visit', { cancel: saved.id }, second)
       console.log('✓ 访客可浏览、体验留位、防重复与跨户取消、意向不占座')
+      await (await import('./phone.mjs')).phoneFlow({ official, post, admin, student })
     }
   } finally {
     globalThis.fetch = old
