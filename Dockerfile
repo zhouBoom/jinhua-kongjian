@@ -11,8 +11,9 @@ RUN npm run build -w admin
 FROM base AS runtime
 RUN npm ci -w admin --omit=dev --ignore-scripts --no-audit --no-fund && npm cache clean --force
 COPY --from=build /app/admin/dist/ admin/dist/
-COPY admin/server/ admin/server/
+COPY --chown=node:node admin/server/ admin/server/
 ENV NODE_ENV=production PORT=8080
 USER node
+RUN node --input-type=module -e "await import('./admin/server/index.mjs')"
 EXPOSE 8080
 CMD ["node","admin/server/index.mjs"]

@@ -284,7 +284,7 @@ async function staffAccess(coach, revoke = false) {
         ? '教练登录权限已解除'
         : config.value.phone
           ? '已保存，教练可验证手机号登录'
-          : '已保存，请在教练列表签发绑定码',
+          : '已保存，测试微信可输入该手机号登录',
     )
   } catch (e) {
     toast(e.message)
@@ -805,7 +805,7 @@ const actions = {
             <button @click="show('设置教练手机号')">新增教练</button>
           </div>
           <p>
-            {{ config.phone ? '微信手机号验证已开启' : '手机号验证未启用，可先签发一次性绑定码' }} ·
+            {{ config.phone ? '微信手机号验证已开启' : '微信手机号核验关闭，测试账号可用登记号码登录' }} ·
             换号后需重新验证。
           </p>
           <div class="row" v-for="u in s.staff" :key="u.id">

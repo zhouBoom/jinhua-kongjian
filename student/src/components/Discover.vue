@@ -4,12 +4,13 @@ import { date, stamp, slots, toast, ask } from '../../../shared/mobile'
 const props = defineProps({
   info: Object,
   phone: Boolean,
+  preview: Boolean,
   ready: Boolean,
   staff: Boolean,
   waiting: Boolean,
   problem: String,
 })
-const emit = defineEmits(['bind', 'quick', 'coach', 'save', 'refresh'])
+const emit = defineEmits(['manual', 'bind', 'quick', 'coach', 'save', 'refresh'])
 const pane = ref(''),
   gym = ref('新馆'),
   pick = ref(null),
@@ -192,8 +193,11 @@ function dial(v) {
       </view>
     </view>
     <view class="bottom">
+      <view v-if="preview && !ready && !staff" class="trial" @click="emit('manual')"
+        >手机号登录 <text>→</text></view
+      >
       <button
-        v-if="phone && !ready && !staff"
+        v-else-if="phone && !ready && !staff"
         class="trial instant"
         open-type="getPhoneNumber"
         @getphonenumber="emit('quick', $event)"
@@ -202,7 +206,7 @@ function dial(v) {
       </button>
       <view v-else-if="staff" class="entry-link" @click="emit('coach')">教练工作台</view>
       <view v-else class="entry-link" @click="open('我的')">{{ ready ? '我的学员账号' : '登录帮助' }}</view>
-      <view :class="phone && !ready && !staff ? 'entry-link' : 'trial'" @click="book()"
+      <view :class="(preview || phone) && !ready && !staff ? 'entry-link' : 'trial'" @click="book()"
         >{{ visit ? planName : hasSlots ? '预约体验课' : '登记体验意向' }} <text>→</text></view
       >
     </view>
@@ -261,13 +265,16 @@ function dial(v) {
             <view class="strong">{{ ready ? '学员账号已登录' : staff ? '学员端' : '登录进化空间' }}</view>
             {{
               ready
-                ? '暂未关联孩子，可以先预约体验课。如果已有课卡，请确认馆内登记的监护人手机号，再重新匹配。'
+                ? '暂未关联孩子，可以先预约体验课。如果已有课卡，请确认馆内登记的监护人手机号，再重新登录。'
                 : '已登记的教练自动进入工作台，其他用户进入学员端。家长用馆内登记的手机号即可查看孩子的课卡。'
             }}
           </view>
           <view v-if="visit" class="session" @click="open('我的体验')">查看我的体验 ›</view>
+          <view v-if="preview" class="trial" @click="emit('manual')">{{
+            ready || staff ? '切换测试手机号' : '手机号登录'
+          }}</view>
           <button
-            v-if="phone && !staff"
+            v-else-if="phone && !staff"
             class="trial instant"
             open-type="getPhoneNumber"
             @getphonenumber="emit('quick', $event)"

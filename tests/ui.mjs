@@ -113,6 +113,43 @@ export default async function ui(app, pool) {
         assert.deepEqual(booking, { gym: '新馆', mobile: '13900000000', consent: true, lid: 91 })
         await p.close()
       })
+      await check('测试登录只提交手填号码，校验错误后可重新输入、切换号码', async () => {
+        const p = await browser.newPage({ viewport: { width: 375, height: 812 } })
+        p.setDefaultTimeout(3800)
+        p.on('pageerror', (e) => errors.push(e.message))
+        let calls = []
+        await p.route('**/api/config', (r) =>
+          r.fulfill({ json: { demo: true, preview: true, phone: false } }),
+        )
+        await p.route('**/api/login', (r) => {
+          const body = r.request().postDataJSON()
+          calls.push(body)
+          return r.fulfill({
+            json: { role: 'student', preview: true, guestToken: 'test', studentReady: !!body.previewPhone },
+          })
+        })
+        await p.route('**/api/discover', (r) =>
+          r.fulfill({ json: { today: '2027-03-10', venues: [{ id: '新馆' }], products: [], lessons: [] } }),
+        )
+        await p.goto(root + '/student/')
+        await p.locator('.bottom').getByText('手机号登录').click()
+        const field = p.locator('.login-number input')
+        await field.fill('123')
+        await exact(p, '进入进化空间').click()
+        await exact(p, '请输入正确的 11 位手机号').waitFor()
+        assert.equal(calls.length, 1)
+        await field.fill('')
+        await field.pressSequentially('13900000002', { delay: 60 })
+        assert.equal(await field.inputValue(), '13900000002')
+        await exact(p, '进入进化空间').click()
+        await exact(p, '我的学员账号').click()
+        await exact(p, '切换测试手机号').click()
+        await field.waitFor()
+        assert.equal(await field.inputValue(), '')
+        assert.equal(calls[1].previewPhone, '13900000002')
+        assert.equal(calls[1].phoneCode, undefined)
+        await p.close()
+      })
       await check('后台手机号建档、显示尾号、解除关联，默认不签发备用码', async () => {
         const w = await open('/', '消息与设置', 1280)
         w.on('dialog', (d) => d.accept())

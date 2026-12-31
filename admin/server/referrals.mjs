@@ -27,7 +27,7 @@ export async function attribute({ q }, visitor, code, openid) {
 export async function linkFamily({ q }, visitor, guardian, kid) {
   await q(
     `update referral set guardian=$2,kid=$3,status='待首课'
-    where visitor=$1 and guardian is null and not exists(select 1 from family where kid=$3)
+    where visitor=$1 and guardian is null and not exists(select 1 from family f join users u on u.id=f.uid where f.kid=$3 and f.revoked is not true and coalesce(u.openid,'') not like 'preview:%')
     and not exists(select 1 from booking where kid=$3 and state='attended')
     and not exists(select 1 from referral where kid=$3 or guardian=$2)`,
     visitor,

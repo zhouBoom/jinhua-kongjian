@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import vm from 'node:vm'
@@ -120,8 +120,45 @@ export async function phoneFlow({ official, post, admin, student }) {
     OPENID = 'new-parent'
     assert.equal((await state((await verify()).token)).children[0].id, id)
     console.log('✓ 云函数模拟手机号授权、默认学员、同户多孩、换号撤权、教练双身份、票据防重放')
+    OPENID = 'preview-owner'
+    const preview = (previewPhone, extra = {}, status) =>
+      login({}, { preview: true, previewPhone, ...extra }, status)
+    const teacherNumber = '13900000123'
+    await preview(teacherNumber, {}, 403)
+    env.JH_PREVIEW_VISITOR = createHash('sha256')
+      .update(env.WX_APPID + ':' + OPENID)
+      .digest('hex')
+    env.JH_PREVIEW_UNTIL = new Date(Date.now() + 60000).toISOString()
+    env.WX_PHONE_LIMIT = '0'
+    env.WX_CLOUD_PHONE = '0'
+    assert((await preview()).preview)
+    await preview('invalid', {}, 400)
+    assert.equal((await preview(teacherNumber)).role, 'coach')
+    assert.equal((await preview(teacherNumber, { role: 'coach' })).role, 'coach')
+    assert.equal((await preview()).role, 'student')
+    assert.equal((await preview(teacherNumber, { familyOnly: true })).role, 'student')
+    assert((await preview('13900000999')).guestToken)
+    const linked = await preview(phone)
+    assert.equal((await state(linked.token)).children[0].id, id)
+    await save({ kid: id, revoke: true })
+    await state(linked.token, 401)
+    assert((await preview(phone)).guestToken)
+    OPENID = 'another-account'
+    await preview(teacherNumber, {}, 403)
+    OPENID = 'preview-owner'
+    env.JH_PREVIEW_UNTIL = new Date(Date.now() - 1).toISOString()
+    await preview(teacherNumber, {}, 403)
+    console.log('✓ 测试微信白名单、后台手机号分流、切换身份、号码撤权、到期关闭')
   } finally {
-    for (const key of ['JH_LOGIN_KEY', 'JH_MINI_ID', 'WX_CLOUD_PHONE', 'WX_PHONE_LIMIT', 'JH_API_ORIGIN']) {
+    for (const key of [
+      'JH_PREVIEW_VISITOR',
+      'JH_PREVIEW_UNTIL',
+      'JH_LOGIN_KEY',
+      'JH_MINI_ID',
+      'WX_CLOUD_PHONE',
+      'WX_PHONE_LIMIT',
+      'JH_API_ORIGIN',
+    ]) {
       if (prev[key] === undefined) delete env[key]
       else env[key] = prev[key]
     }

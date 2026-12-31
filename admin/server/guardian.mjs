@@ -24,6 +24,16 @@ export async function saveGuardian(pool, admin, body, demo) {
     const child = await one('select guardian_phone_key,guardian_uid from child where id=$1', id)
     invalid(child, '学员不存在', 404)
     if (key === child.guardian_phone_key) return { ok: true, id }
+    if (child.guardian_phone_key) {
+      const preview = await one(
+        "select id from users where role='student' and openid=$1",
+        'preview:' + child.guardian_phone_key,
+      )
+      if (preview) {
+        await q('update family set revoked=true where uid=$1 and kid=$2', preview.id, id)
+        await q('delete from sessions where uid=$1', preview.id)
+      }
+    }
     if (child.guardian_uid) {
       // Keep referral history and all independently granted family members intact.
       await q('update family set revoked=true where uid=$1 and kid=$2', child.guardian_uid, id)

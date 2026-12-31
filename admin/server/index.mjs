@@ -1,3 +1,4 @@
+import { previewAllowed, previewLogin } from './preview.mjs'
 import { visitRoutes, myVisit } from './visit.mjs'
 import { consumeTicket } from './ticket.mjs'
 import { phoneEnabled, reservePhone, phoneKey, verifiedKey, miniCode } from './wechat.mjs'
@@ -99,6 +100,11 @@ export async function server(pool, demo = false) {
           invalid(openid, '微信授权失败', 401)
         }
         const visitor = hash(appid + ':' + openid)
+        const preview = req.body.preview === true && previewAllowed(visitor)
+        if (req.body.previewPhone !== undefined) {
+          invalid(preview && !proof && !invite && !phoneCode, '仅指定测试微信可用', 403)
+          return previewLogin(pool, visitor, req.body.previewPhone, role, req.body.familyOnly === true)
+        }
         if (ref) await transaction(pool, (db) => attribute(db, visitor, ref, openid))
         invalid(!phoneCode || (!invite && !proof && !!secret && role === 'auto'), '请重新授权', 403)
         const key = proof || (phoneCode ? await verifiedKey(pool, phoneCode) : null)
@@ -161,6 +167,7 @@ export async function server(pool, demo = false) {
             )
             return {
               role: 'student',
+              preview,
               studentReady: !!current,
               needsBinding: !current,
               hasCoach: Boolean(staff),
@@ -175,7 +182,7 @@ export async function server(pool, demo = false) {
             current.id,
             visitor,
           )
-          return { token, role: target, hasCoach: Boolean(staff) || target === 'coach' }
+          return { token, preview, role: target, hasCoach: Boolean(staff) || target === 'coach' }
         })
       } else if (role === 'admin' && typeof login === 'string' && typeof password === 'string') {
         row = (await pool.query("select * from users where login=$1 and role in('admin','desk')", [login]))

@@ -1,8 +1,24 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { useMobile, date, hm, ms, stamp, pic, slots, sub, toast, ask } from '../../../../shared/mobile'
-const { s, error, tab, day, dates, lessons, panel, memo, send, nav, boot, reload, bind, clock } =
-  useMobile('coach')
+const {
+  s,
+  preview,
+  switchNumber,
+  error,
+  tab,
+  day,
+  dates,
+  lessons,
+  panel,
+  memo,
+  send,
+  nav,
+  boot,
+  reload,
+  bind,
+  clock,
+} = useMobile('coach')
 const unified = import.meta.env.VITE_UNIFIED === 'true'
 const enterStudent = () => uni.reLaunch({ url: '/pages/home/index?family=1' })
 const tabs = ['工作台', '点名', '反馈', '待办'],
@@ -127,6 +143,7 @@ async function publish(flag) {
       ><view class="flex"
         ><image src="/static/mark.svg" />进化空间 <text v-if="!unified" class="sub">教练工作台</text></view
       ><view v-if="s || unified" class="flex"
+        ><text v-if="preview" class="link" @click="switchNumber">切换号码</text
         ><text v-if="unified" class="link" @click="enterStudent">学员入口</text
         ><text v-if="s && s.demo" class="time tap" @click="clock">模拟 {{ hm(s.now) }}</text
         ><image v-if="s" class="ic tap" src="/static/RefreshCw.svg" @click="reload" /></view

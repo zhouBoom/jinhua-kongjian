@@ -21,6 +21,12 @@ const {
   bind,
   clock,
   phone,
+  preview,
+  chooseNumber,
+  number,
+  numberError,
+  switchNumber,
+  enterNumber,
   studentReady,
   quickLogin,
   coachAccess,
@@ -29,9 +35,14 @@ const {
   call,
 } = useMobile('student')
 const unified = import.meta.env.VITE_UNIFIED === 'true'
+function inputNumber(event) {
+  number.value = String(event.detail.value)
+  numberError.value = ''
+}
 const enterCoach = () => uni.reLaunch({ url: '/pages/coach/index' })
 onLoad((options) => {
   familyOnly.value = options?.family === '1'
+  if (options?.change === '1') switchNumber()
   // #ifdef MP-WEIXIN
   wx.hideShareMenu({ menus: ['shareAppMessage', 'shareTimeline'] })
   // #endif
@@ -361,6 +372,8 @@ async function withdrawVisit() {
       v-if="unbound && info"
       :info="info"
       :phone="phone"
+      :preview="preview"
+      @manual="switchNumber"
       :ready="studentReady"
       :staff="coachAccess"
       :waiting="waiting"
@@ -371,10 +384,35 @@ async function withdrawVisit() {
       @refresh="refreshGuest()"
       @save="refreshGuest"
     />
+    <view v-if="preview && chooseNumber" class="mask" style="z-index: 80" @click="chooseNumber = false">
+      <view class="sheet" @click.stop>
+        <view class="line"
+          ><view class="title bold">手机号登录</view
+          ><view class="tap link" @click="chooseNumber = false">关闭</view></view
+        >
+        <view class="sub">内部测试 · 输入教练或监护人手机号，免验证码</view>
+        <input
+          class="login-number"
+          type="number"
+          :maxlength="11"
+          :value="number"
+          placeholder="请输入 11 位手机号"
+          confirm-type="done"
+          @confirm="enterNumber"
+          @input="inputNumber"
+        />
+        <view style="color: #ab3d17; min-height: 22px">{{ numberError }}</view>
+        <view class="button" @click="enterNumber">进入进化空间</view>
+        <view class="sub" style="margin-top: 12px; text-align: center"
+          >系统自动识别身份，新用户进入学员端</view
+        >
+      </view>
+    </view>
     <view v-if="s" class="line brand"
       ><view class="flex"><image src="/static/mark.svg" />进化空间</view
       ><view v-if="s || unified" class="flex"
-        ><text v-if="unified && coachAccess" class="link" @click="enterCoach">教练工作台</text
+        ><text v-if="preview" class="link" @click="switchNumber">切换号码</text>
+        <text v-if="unified && coachAccess" class="link" @click="enterCoach">教练工作台</text
         ><text v-if="s && s.demo" class="time" @click="clock">模拟 {{ hm(s.now) }}</text
         ><image v-if="s" class="tap" src="/static/RefreshCw.svg" @click="reload" /></view
     ></view>
@@ -820,3 +858,17 @@ async function withdrawVisit() {
     </template></view
   >
 </template>
+
+<style scoped>
+.login-number {
+  margin: 20px 0 14px;
+  height: 54px;
+  width: 100%;
+  border-radius: 12px;
+  padding: 0 14px;
+  font-size: 18px;
+  letter-spacing: 1px;
+  background: #f2f6f4;
+  border: 1px solid #c9dcd4;
+}
+</style>

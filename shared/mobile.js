@@ -19,7 +19,32 @@ export const ask = (title, content) =>
       fail: () => resolve(false),
     }),
   )
+// Only keep preview state in memory while moving between the two role pages.
+let previewNumber = ''
 export function useMobile(role) {
+  const preview = ref(false),
+    chooseNumber = ref(false),
+    number = ref(''),
+    numberError = ref('')
+  function switchNumber() {
+    if (role === 'coach') {
+      previewNumber = ''
+      return uni.reLaunch({ url: '/pages/home/index?change=1' })
+    }
+    number.value = ''
+    numberError.value = ''
+    chooseNumber.value = true
+  }
+  function enterNumber() {
+    const mobile = String(number.value).trim()
+    if (!/^1[3-9]\d{9}$/.test(mobile)) {
+      numberError.value = '请输入正确的 11 位手机号'
+      return
+    }
+    chooseNumber.value = false
+    number.value = ''
+    boot(undefined, undefined, undefined, mobile)
+  }
   let disposed = false,
     token = '',
     seq = 0,
@@ -115,7 +140,7 @@ export function useMobile(role) {
     boot(undefined, undefined, { phoneCode: code, cloudID })
   }
   let authenticating = false
-  async function boot(p, invite, grant) {
+  async function boot(p, invite, grant, enteredNumber) {
     if (authenticating || disposed) return
     const previous = { s: s.value, token, unbound: unbound.value, coach: coachAccess.value }
     authenticating = true
@@ -132,6 +157,15 @@ export function useMobile(role) {
       const config = await call('config')
       const { demo } = config
       phone.value = !!config.phone
+      let testing = demo && config.preview === true
+      // #ifdef MP-WEIXIN
+      testing =
+        !demo &&
+        config.cloudLogin &&
+        import.meta.env.VITE_UNIFIED === 'true' &&
+        uni.getAccountInfoSync().miniProgram.envVersion !== 'release'
+      // #endif
+      const manual = testing && !invite && !grant ? enteredNumber || previewNumber || undefined : undefined
       const auto = !demo && role === 'student' && import.meta.env.VITE_UNIFIED === 'true'
       coachAccess.value = demo
       let code
@@ -160,15 +194,22 @@ export function useMobile(role) {
         invite,
         phoneCode: config.cloudPhone ? undefined : grant?.phoneCode,
         ref,
-        familyOnly: familyOnly.value && !grant,
+        ...(testing ? { preview: true, previewPhone: manual } : {}),
+        familyOnly: familyOnly.value && !grant && !enteredNumber,
       })
       if (ref && uni.getStorageSync('jh-ref') === ref) uni.removeStorageSync('jh-ref')
       if (disposed) return
+      preview.value = testing && !!login.preview
+      if (preview.value) {
+        previewNumber = manual || ''
+        phone.value = false
+        if (enteredNumber) familyOnly.value = false
+      } else previewNumber = ''
       if (auto && login.role === 'coach') return uni.reLaunch({ url: '/pages/coach/index' })
       coachAccess.value = (demo && !login.guestToken) || !!login.hasCoach
       studentReady.value = !!login.studentReady
       if (login.guestToken) {
-        if (grant && studentReady.value) toast('已登录学员端，可预约体验课')
+        if ((grant || enteredNumber) && studentReady.value) toast('已登录学员端，可预约体验课')
         token = login.guestToken
         unbound.value = true
         return
@@ -179,7 +220,7 @@ export function useMobile(role) {
       if (disposed) return
       resume()
     } catch (e) {
-      if ((grant || invite) && previous.token && !disposed) {
+      if ((grant || invite || enteredNumber) && previous.token && !disposed) {
         token = previous.token
         s.value = previous.s
         unbound.value = previous.unbound
@@ -274,6 +315,12 @@ export function useMobile(role) {
   return {
     s,
     phone,
+    preview,
+    chooseNumber,
+    number,
+    numberError,
+    switchNumber,
+    enterNumber,
     studentReady,
     coachAccess,
     familyOnly,
