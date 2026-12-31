@@ -235,7 +235,7 @@ async function publish(flag) {
               <view v-if="!roster.length" class="empty">暂无正式预约</view></view
             >
             <view v-if="lesson.state === 'open'"
-              ><view v-if="s.demo" class="tip" @click="clock"
+              ><view v-if="s.demo && date(lesson.starts) === s.today && !ended" class="tip" @click="clock"
                 >本地联调 · 点击调至开课时间签到，下课时间结课 ›</view
               ><view v-if="ended" class="button" @click="settle">核对并结课 →</view>
               <view v-else class="tip"

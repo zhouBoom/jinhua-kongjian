@@ -30,6 +30,7 @@ export default async function ui(app, pool) {
         await p.locator('.day').nth(1).click()
         await exact(p, '点名').click()
         assert.match(await p.locator('.card').first().innerText(), /2027-03-11/)
+        assert.equal(await p.getByText('点击调至开课时间').count(), 0)
       })
       await check('上课前不显示可点击的签到和结课操作', async () => {
         const p = await open('/coach/', '工作台')
