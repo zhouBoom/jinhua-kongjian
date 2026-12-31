@@ -1,0 +1,560 @@
+<script setup>
+import { ref, computed } from 'vue'
+import { useMobile, date, hm, ms, stamp, left, pic, slots, sub, toast, ask } from '../../../../shared/mobile'
+const { s, error, tab, day, dates, lessons, panel, memo, send, nav, kid, boot, reload, bind, clock } =
+  useMobile('student')
+const unified = import.meta.env.VITE_UNIFIED === 'true'
+const enterCoach = () => uni.navigateTo({ url: '/pages/coach/index' })
+const tabs = ['首页', '约课', '预约', '成长', '我的'],
+  icons = ['House', 'CalendarDays', 'TicketCheck', 'TrendingUp', 'UserRound']
+const shortcuts = [
+  ['我的预约', 'CalendarCheck'],
+  ['购买课程', 'WalletCards'],
+  ['成长记录', 'TrendingUp'],
+  ['场馆指引', 'MapPin'],
+]
+const who = computed(() => s.value.children.find((x) => x.id === s.value.kid))
+const card = computed(() => s.value.cards.find((x) => x.ends >= s.value.today) || s.value.cards.at(-1))
+const product = (sku) => s.value.products.find((p) => p.id === sku)
+const club = ref('两馆'),
+  match = ref(true),
+  selected = ref(0),
+  move = ref(null),
+  sku = ref('week'),
+  beg = ref(''),
+  duration = ref(1),
+  issue = ref(''),
+  appeal = ref(null)
+const lesson = (id) => lessons.value.find((x) => x.id === id)
+const active = computed(() =>
+  s.value.bookings
+    .filter((b) => b.state === 'booked')
+    .map((b) => lesson(b.lid))
+    .filter(Boolean)
+    .sort((x, y) => ms(x.starts) - ms(y.starts)),
+)
+const previous = computed(() => s.value.bookings.filter((b) => b.state !== 'booked' && lesson(b.lid)))
+const queue = computed(() => s.value.queue.map((v) => lesson(v.lid)).filter(Boolean))
+const own = (l) => s.value.bookings.find((b) => b.lid === l.id && b.state === 'booked')
+const wait = (l) => s.value.queue.find((q) => q.lid === l.id)
+const fits = (l) =>
+  l.level === who.value.level && l.duration === 60 && l.state === 'open' && ms(l.starts) > ms(s.value.now)
+const list = computed(() =>
+  tab.value === 2
+    ? [...active.value, ...queue.value]
+    : tab.value === 0
+      ? active.value.length
+        ? active.value.slice(0, 1)
+        : lessons.value
+            .filter(fits)
+            .sort(
+              (a, b) =>
+                Number(!left(a)) - Number(!left(b)) ||
+                date(a.starts).localeCompare(date(b.starts)) ||
+                Number(a.gym === '老馆') - Number(b.gym === '老馆'),
+            )
+            .slice(0, 3)
+      : lessons.value.filter(
+          (x) =>
+            date(x.starts) === day.value &&
+            (club.value === '两馆' || x.gym === club.value) &&
+            (!match.value || fits(x)),
+        ),
+)
+const firsts = computed(() =>
+  lessons.value.filter(
+    (l) => fits(l) && l.trial && left(l) && dates.value.some((d) => d.day === date(l.starts)),
+  ),
+)
+const l = computed(() => lesson(selected.value)),
+  b = computed(() => l.value && own(l.value)),
+  p = computed(() => product(sku.value))
+const useWeek = computed(() => l.value?.weekday && (card.value?.w > 0 || move.value?.kind === 'w'))
+const late = computed(() => ms(l.value.starts) - ms(s.value.now) < 7200000)
+const labels = {
+  cancelled: '已取消',
+  late: '晚取消',
+  filled: '已补位',
+  attended: '已到课',
+  missed: '确认未到',
+  stopped: '已停课',
+  paused: '病假暂停',
+  excused: '已撤销异常',
+}
+function open(x) {
+  panel.value = x
+  memo.value = ''
+}
+function go(i) {
+  move.value = null
+  nav(i)
+}
+function detail(x) {
+  selected.value = x.id
+  open('课程详情')
+}
+function choose(i) {
+  if (i === 0) go(2)
+  if (i === 1) open('购买课程')
+  if (i === 2) go(3)
+  if (i === 3) open('场馆指引')
+}
+function ticket(t, id = null) {
+  issue.value = t
+  appeal.value = id
+  duration.value = 1
+  open('提交申请')
+}
+function pick(p) {
+  sku.value = p.id
+  beg.value = s.value.today
+  selected.value = firsts.value[0]?.id || 0
+  open('确认开卡')
+}
+function switchKid(id) {
+  kid.value = id
+  go(0)
+  s.value = null
+  reload()
+}
+async function submit(op) {
+  let a = { op, lid: l.value.id }
+  if (op === 'cancel') {
+    if (
+      !(await ask(
+        late.value ? '确认临时请假' : '确认取消',
+        late.value ? '立即退回原次数。未成功补位将记录晚取消。' : '名额将释放，原次数退回。',
+      ))
+    )
+      return
+    a.bid = b.value.id
+  }
+  if (op === 'book' && move.value) {
+    a.op = 'move'
+    a.bid = move.value.id
+  }
+  if (await send(a, op === 'queue' ? '已加入候补' : '预约记录已更新')) go(2)
+}
+async function buy() {
+  if (!(await ask('模拟开卡', '我已了解有效期、课次与请假规则。本次不会真实扣款。'))) return
+  const a = { op: 'buy', sku: sku.value }
+  if (a.sku === 'week') a.lid = selected.value
+  else a.start = beg.value
+  if (await send(a, '已模拟开卡')) go(a.sku === 'week' ? 2 : 0)
+}
+function apply() {
+  if (!memo.value.trim()) return toast('请说明具体情况')
+  const a = { op: 'ticket', kind: issue.value, memo: memo.value }
+  if (appeal.value) a.bid = appeal.value
+  if (['病假暂停', '退款'].includes(a.kind)) a.cid = card.value.id
+  if (a.kind === '病假暂停') a.days = duration.value
+  send(a, '申请已提交')
+}
+function inbox(){
+ open('服务消息')
+ send({op:'read'},'',true)
+}
+function moving(){
+ move.value=b.value
+ day.value=date(l.value.starts)
+ club.value='两馆'
+ nav(1)
+}
+</script>
+<template>
+  <view class="screen">
+    <view class="line brand"
+      ><view class="flex"><image src="/static/mark.svg" />进化空间</view
+      ><view v-if="s || unified" class="flex"
+        ><text v-if="unified" class="link" @click="enterCoach">教练入口</text
+        ><text v-if="s && s.demo" class="time" @click="clock">模拟 {{ hm(s.now) }}</text
+        ><image class="tap" src="/static/RefreshCw.svg" @click="reload" /></view
+    ></view>
+    <view v-if="error" class="page-error" @click="boot()">{{ error }} · 点击重试</view>
+    <view v-if="error" class="button" @click="bind">输入绑定码</view>
+    <template v-if="s">
+      <view class="line"
+        ><view class="flex tap" @click="open('切换学员')"
+          ><view class="avatar">{{ who.name.slice(-1) }}</view
+          ><view
+            ><view class="bold">{{ who.name }} ﹀</view
+            ><view class="sub">{{ who.age }} 岁 · {{ who.level }}班</view></view
+          ></view
+        ><view
+          class="flex tap"
+          @click="inbox"
+          ><view v-if="s.messages.some((x) => !x.seen)" class="alert" /><image
+            class="ic"
+            src="/static/Bell.svg" /></view
+      ></view>
+      <template v-if="tab === 0">
+        <view v-for="v in s.queue" :key="v.id"
+          ><view v-if="v.until_at" class="tip" @click="detail(lesson(v.lid))"
+            >候补有位，请在 {{ hm(v.until_at) }} 前确认 ›</view
+          ></view
+        >
+        <view class="hero"
+          ><image class="art" src="/static/jump.svg" mode="aspectFit" /><view
+            class="bold"
+            style="font-size: 18px"
+            >{{ card ? product(card.sku).name : '第一次来跑酷？' }}</view
+          ><view class="sub">{{ card ? '有效至 ' + card.ends : '新学员专属体验' }}</view>
+          <view v-if="card"
+            ><text class="big">{{ card.u }}</text
+            >通用　<text class="big">{{ card.w }}</text
+            >周内</view
+          ><view v-else><text class="big">¥129</text> / 2 节</view>
+          <view class="sub">{{ card ? '剩余可预约次数' : '首课起 7 天有效' }}</view><view
+            class="button lime"
+            @click="go(1)"
+            >{{ card ? '立即约课' : '看本周体验课' }} ↗</view
+          ></view
+        >
+        <view class="shortcuts"
+          ><view v-for="(a, i) in shortcuts" :key="a[0]" class="quick" @click="choose(i)"
+            ><view class="iconbox"><image class="ic" :src="'/static/' + a[1] + '.svg'" /></view
+            >{{ a[0] }}</view
+          ></view
+        >
+        <view class="heading line"
+          >{{ active.length ? '下一节课' : '近期可以约'
+          }}<view class="link" @click="go(1)">全部课程 ›</view></view
+        >
+      </template>
+      <template v-if="tab === 1">
+        <view class="heading line"
+          >{{ day.slice(0, 7) }}<text class="link" @click="open('购买课程')">查看卡种 ›</text></view
+        >
+        <view class="days"
+          ><view
+            v-for="d in dates"
+            :key="d.day"
+            class="day"
+            :class="{ selected: d.day === day }"
+            @click="day = d.day"
+            >周{{ d.w }}<text class="num">{{ d.n }}</text></view
+          ></view
+        >
+        <view class="flex"
+          ><view
+            v-for="g in ['两馆', '新馆', '老馆']"
+            :key="g"
+            class="chip"
+            :class="{ selected: club === g }"
+            @click="club = g"
+            >{{ g }}</view
+          ><view class="chip" @click="match = !match">{{ match ? '✓ 适合我' : '所有等级' }}</view></view
+        >
+        <view v-if="move" class="tip line"
+          >选择新场次，原预约暂时保留 <text class="link" @click="move = null">退出改约</text></view
+        >
+      </template>
+      <view v-if="tab === 2" class="heading line"
+        >我的预约<text class="link" @click="go(1)">继续约课 ›</text></view
+      >
+      <template v-if="tab < 3">
+        <view v-for="x in list" :key="x.id" class="card tap" @click="detail(x)">
+          <view class="flex"
+            ><image class="cover" :src="pic(x)" /><view class="grow"
+              ><view class="bold"
+                >{{ x.level }}班 <text class="sub"> / {{ x.topic }}</text></view
+              ><view class="sub">{{ sub(x) }}</view></view
+            ><view class="pill" :class="{ amber: !left(x) }">{{
+              own(x)
+                ? '已约'
+                : wait(x)
+                  ? '候补中'
+                  : x.state === 'stopped'
+                    ? '停课'
+                    : left(x)
+                      ? '余 ' + left(x) + ' 位'
+                      : '满员'
+            }}</view></view
+          >
+          <view class="rule" /><view class="line"
+            ><view
+              ><view class="period">{{ slots(x) }}</view
+              ><view class="sub">{{ date(x.starts) }} {{ x.weekday ? '· 周内可用' : '' }}</view></view
+            ><view class="button sm" :class="{ ghost: own(x) || !left(x) }">{{
+              own(x)
+                ? '查看预约'
+                : wait(x)
+                  ? '查看候补'
+                  : !fits(x)
+                    ? '查看'
+                    : !card
+                      ? '选卡'
+                      : !left(x)
+                        ? '候补'
+                        : move
+                          ? '改到本场'
+                          : '预约'
+            }}</view></view
+          ></view
+        >
+        <view v-if="!list.length" class="empty"
+          >暂无匹配的课程
+          <view class="link pad" style="justify-content: center" @click="ticket('时段意向')"
+            >登记想上的时段 ›</view
+          ></view
+        >
+        <view v-if="tab === 2">
+          <view class="tip">提前至少 2 小时取消会退回原次数。临时请假后，成功补位不计异常。</view>
+          <view v-if="previous.length" class="heading">历史记录</view>
+          <view v-for="v in previous" :key="v.id" class="card"
+            ><view class="line"
+              >{{ stamp(lesson(v.lid).starts) }} · {{ labels[v.state]
+              }}<text class="link" @click="ticket('申诉', v.id)">申诉 ›</text></view
+            ></view
+          >
+        </view></template
+      >
+      <template v-if="tab === 3"
+        ><view class="heading">成长记录</view
+        ><view class="card flex"
+          ><view class="metric"
+            ><text class="num">{{ previous.filter((x) => x.state === 'attended').length }}</text
+            >近 90 天到课</view
+          ><view class="metric"
+            ><text class="num">{{ who.level }}</text
+            >当前等级</view
+          ><view class="metric"
+            ><text class="num">{{ previous.filter((x) => x.published).length }}</text
+            >课堂反馈</view
+          ></view
+        >
+        <view v-for="v in previous" :key="v.id"
+          ><view v-if="v.state === 'attended'" class="card"
+            ><view class="line bold"
+              >{{ lesson(v.lid).topic
+              }}<text class="pill">{{ v.published ? '已发布' : '待反馈' }}</text></view
+            ><view class="note pad">{{ v.comment || '教练尚未发布反馈' }}</view
+            ><view class="sub">{{ stamp(lesson(v.lid).starts) }} · {{ sub(lesson(v.lid)) }}</view></view
+          ></view
+        >
+        <view class="tip">成长记录仅对绑定本学员的家庭开放。</view></template
+      >
+      <template v-if="tab === 4">
+        <view class="heading line"
+          >我的课程卡<text class="link" @click="open('购买课程')">购买 / 续费 ›</text></view
+        >
+        <view v-for="v in s.cards" :key="v.id" class="card"
+          ><view class="line bold"
+            >{{ product(v.sku).name
+            }}<text class="pill">{{
+              v.ends < s.today
+                ? '已到期'
+                : v.begins > s.today
+                  ? '待生效'
+                  : v.pause_end >= s.today
+                    ? '已暂停'
+                    : '生效中'
+            }}</text></view
+          ><view class="sub pad">{{ v.begins }} 至 {{ v.ends }}</view>
+          <view class="line"
+            >通用 {{ v.u }} · 周内 {{ v.w }} · 冻结
+            {{ s.bookings.filter((x) => x.state === 'booked' && x.cid === v.id).length
+            }}<text class="link" @click="open('权益明细')">明细 ›</text></view
+          >
+          <picker
+            v-if="v.begins > s.today && !v.shifted && v.sku !== 'week'"
+            mode="date"
+            :start="s.today"
+            :end="dates[6].day"
+            @change="send({ op: 'shift', cid: v.id, start: $event.detail.value })"
+            ><view class="link pad">调整生效日（限一次）</view></picker
+          ></view
+        >
+        <view class="card"
+          ><view
+            v-for="t in ['切换学员', '订单与售后', '我的申请', '请假规则', '服务消息', '场馆指引']"
+            :key="t"
+            class="item"
+            @click="open(t)"
+            >{{ t }}<text>›</text></view
+          ><view v-if="card" class="item" @click="ticket('病假暂停')">病假暂停<text>›</text></view
+          ><view class="item" @click="ticket('申诉')">出勤申诉<text>›</text></view></view
+        ></template
+      >
+      <view class="tabs"
+        ><view v-for="(t, i) in tabs" :key="t" :class="{ active: tab === i }" @click="go(i)"
+          ><image class="ic" :src="'/static/' + icons[i] + '.svg'" />{{ t }}</view
+        ></view
+      >
+      <view v-if="panel" class="mask" @click="panel = ''"
+        ><view class="sheet" @click.stop>
+          <view class="line title"
+            >{{ panel === '提交申请' ? issue : panel
+            }}<image src="/static/X.svg" class="ic tap" @click="panel = ''"
+          /></view>
+          <template v-if="panel === '课程详情' && l">
+            <view class="card"
+              ><view class="bold">{{ l.level }}班 · {{ l.topic }}</view
+              >{{ sub(l) }} · {{ l.zone }}<view class="period">{{ slots(l) }}</view
+              >{{ date(l.starts) }} · {{ who.name }}</view
+            >
+            <template v-if="b"
+              ><view class="item"
+                >冻结权益<text>{{ b.kind === 'w' ? '周内' : '通用' }} 1 次</text></view
+              ><view class="tip">正常取消截止 {{ stamp(ms(l.starts) - 7200000) }}</view>
+              <view class="button ghost" @click="open('场馆指引')">到馆指引</view>
+              <view v-if="ms(l.starts) > ms(s.now)" class="flex"
+                ><view class="button warn grow" @click="submit('cancel')">{{
+                  late ? '临时请假' : '取消预约'
+                }}</view
+                ><view
+                  class="button grow"
+                  @click="moving"
+                  >改约</view
+                ></view
+              ><view v-else class="button" @click="ticket('申诉', b.id)">申请出勤核对</view></template
+            >
+            <template v-else-if="wait(l)"
+              ><view v-if="wait(l).until_at" class="button" @click="submit('book')"
+                >{{ hm(wait(l).until_at) }} 前确认补位</view
+              ><view v-else class="tip">正在候补，暂不占用次数。收到邀请后 15 分钟内确认。</view
+              ><view class="button ghost" @click="submit('leave')">退出候补</view></template
+            >
+            <view v-else-if="!fits(l)" class="tip">仅可约未开课、同等级的 60 分钟开放班。</view>
+            <view v-else-if="!card" class="button" @click="open('购买课程')">先选择课程卡</view>
+            <view v-else-if="!left(l)" class="button" @click="submit('queue')">加入候补 · 不冻结次数</view>
+            <template v-else
+              ><view class="item"
+                >本次使用<text
+                  >{{ product(card.sku).name }} · {{ useWeek ? '周内' : '通用' }} 1 次</text
+                ></view
+              ><view class="item"
+                >有效至<text>{{ card.ends }}</text></view
+              ><view class="item"
+                >正常取消截止<text>{{ stamp(ms(l.starts) - 7200000) }}</text></view
+              ><view class="tip">{{
+                move
+                  ? '新预约成功后才释放原名额。原课不足 2 小时将记晚取消。'
+                  : '预约先冻结次数，到课后核销。周内可用班优先使用周内次数。'
+              }}</view
+              ><view class="button" @click="submit('book')">{{
+                move ? '确认改约' : '确认预约'
+              }}</view></template
+            >
+          </template>
+          <template v-if="panel === '购买课程'"
+            ><view class="tip">每节 60 分钟。通用次数可约两馆指定班，周内次数限新馆周二至周五指定班。</view>
+            <view v-for="v in s.products" :key="v.id"
+              ><view v-if="v.enabled && v.id !== 'season' && !(v.id === 'week' && card)" class="card">
+                <view class="line bold"
+                  >{{ v.name }}<text class="period">¥{{ v.price / 100 }}</text></view
+                ><view class="line"
+                  ><view class="sub"
+                    >{{ v.days }} 天 · 通用 {{ v.u }} + 周内 {{ v.w
+                    }}<view>用满 ¥{{ (v.price / 100 / (v.u + v.w)).toFixed(2) }} / 节</view></view
+                  ><view class="button sm" @click="pick(v)">查看</view></view
+                ></view
+              ></view
+            >
+            <view
+              v-if="card && card.sku !== 'week' && product('season').enabled"
+              class="item"
+              @click="open('续费季卡')"
+              >续费季卡 · ¥1,099 / 3 个月 <text>›</text></view
+            ><view class="item" @click="open('请假规则')">请假与爽约规则 ›</view></template
+          >
+          <template v-if="panel === '续费季卡'"
+            ><view class="tip"
+              >¥1,099，连续三个自然月，较三张成长月卡省 98 元。每月首日开放 6 次通用和 2
+              次周内，已发余量可结转至季末。仅登记意向，不扣款、不占座。</view
+            ><view class="button" @click="send({ op: 'buy', sku: 'season' }, '已登记续费意向')"
+              >登记意向</view
+            ></template
+          >
+          <template v-if="panel === '确认开卡'"
+            ><view class="card"
+              ><view class="line bold"
+                >{{ who.name }} · {{ p.name }}<text>¥{{ p.price / 100 }}</text></view
+              >{{ p.days }} 天 · 通用 {{ p.u }} + 周内 {{ p.w
+              }}<view class="sub">只用通用课每次 ¥{{ (p.price / 100 / p.u).toFixed(2) }}</view></view
+            >
+            <template v-if="sku === 'week'"
+              ><view class="tip">选首课，含当天 7 天有效。第二节需另约。</view
+              ><view v-for="x in firsts" :key="x.id" class="item" @click="selected = x.id"
+                >{{ stamp(x.starts) }} · {{ x.gym }}
+                <text class="link">{{ selected === x.id ? '✓ 首课' : '余 ' + left(x) }}</text></view
+              ><view v-if="!firsts.length">暂无可选体验班次</view></template
+            >
+            <picker
+              v-else
+              mode="date"
+              :start="s.today"
+              :end="dates[6].day"
+              @change="beg = $event.detail.value"
+              ><view class="item"
+                >生效日期<text>{{ beg }} ›</text></view
+              ></picker
+            >
+            <view class="tip">提前 2 小时可正常取消。每人每天最多一节，同时最多待上两节。</view
+            ><view v-if="s.demo && (sku !== 'week' || l)" class="button" @click="buy"
+              >模拟开卡 · ¥{{ p.price / 100 }}</view
+            ><view v-else class="sub">暂不可在线开卡</view></template
+          >
+          <template v-if="panel === '切换学员'"
+            ><view v-if="!s.demo" class="item" @click="bind">绑定其他孩子 ›</view
+            ><view v-for="x in s.children" :key="x.id" class="item" @click="switchKid(x.id)"
+              >{{ x.name }} · {{ x.age }} 岁 {{ x.level }}班
+              <text>{{ kid === x.id ? '当前' : '切换' }}</text></view
+            ></template
+          >
+          <template v-if="panel === '服务消息'"
+            ><view v-for="x in s.messages" :key="x.id" class="card"
+              ><view class="sub">{{ stamp(x.created) }}</view
+              >{{ x.body }}</view
+            ><view v-if="!s.messages.length" class="empty">暂无消息</view></template
+          >
+          <template v-if="panel === '权益明细'"
+            ><view v-for="x in s.ledger" :key="x.id" class="item"
+              >{{ stamp(x.created) }} · {{ x.op }}<text>通用 {{ x.du }} / 周内 {{ x.dw }}</text></view
+            ></template
+          >
+          <template v-if="panel === '场馆指引'"
+            ><view v-for="x in s.venues" :key="x.id" class="card"
+              ><view class="bold">进化空间 · {{ x.id }}</view
+              >{{ x.address || '地址待馆方配置' }}<view>{{ x.guide }}</view
+              >{{ x.phone }}</view
+            ></template
+          >
+          <template v-if="panel === '订单与售后'"
+            ><view v-for="x in s.orders" :key="x.id" class="item"
+              >{{ product(x.sku).name }} · ¥{{ x.cents / 100 }} · {{ x.status
+              }}<text v-if="card && x.id === card.oid" class="link" @click="ticket('退款')"
+                >退款申请</text
+              ></view
+            ><view v-if="!s.orders.length" class="empty">暂无订单</view></template
+          >
+          <template v-if="panel === '我的申请'"
+            ><view v-for="x in s.tickets" :key="x.id" class="card"
+              >{{ x.kind }} · {{ x.status }}<view>{{ x.memo }}</view
+              ><view class="sub">{{ x.reply }}</view></view
+            ><view v-if="!s.tickets.length" class="empty">暂无申请</view></template
+          >
+          <view v-if="panel === '请假规则'" class="tip"
+            >提前至少 2 小时正常取消。晚取消先退回次数，成功补位不计异常。确认未到退回次数，记录一次异常。30
+            天内两次未补位晚取消折算一次异常。首次提醒，累计两次经复核后 7 天内仅能同时待上 1
+            节，可申诉。</view
+          >
+          <template v-if="panel === '提交申请'"
+            ><view class="pad">{{ issue }} · {{ who.name }}</view
+            ><template v-if="issue === '病假暂停'"
+              ><view class="tip"
+                >月卡每期一次，审批当日起算，释放期间预约并顺延有效期。审批前请及时请假。</view
+              ><picker :range="[1, 2, 3, 4, 5, 6, 7]" @change="duration = Number($event.detail.value) + 1"
+                ><view class="item">暂停天数 {{ duration }} 天 ›</view></picker
+              ></template
+            ><textarea v-model="memo" placeholder="说明具体情况，请勿填写敏感信息" maxlength="200" /><view
+              class="button"
+              @click="apply"
+              >提交申请</view
+            ></template
+          >
+        </view></view
+      >
+    </template></view
+  >
+</template>

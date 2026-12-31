@@ -1,0 +1,772 @@
+<script setup>
+import { computed, ref, reactive, onMounted, onUnmounted } from 'vue'
+const menu = [
+  '经营总览',
+  '排课与班次',
+  '学员管理',
+  '卡种与售价',
+  '前台教务',
+  '订单与对账',
+  '招生转化',
+  '消息与设置',
+]
+const icons = [
+  'LayoutGrid',
+  'CalendarDays',
+  'Users',
+  'WalletCards',
+  'ClipboardList',
+  'ReceiptText',
+  'Megaphone',
+  'Settings',
+]
+const s = ref(),
+  tab = ref(0),
+  gym = ref('两馆合计'),
+  day = ref(''),
+  search = ref(''),
+  panel = ref(''),
+  selected = ref(null),
+  msg = ref(''),
+  pending = ref(false),
+  config = ref({}),
+  login = ref(''),
+  password = ref(''),
+  time = ref('')
+const f = reactive({}),
+  calc = reactive({ 小卡: 28, 大卡: 42, 固定成本: 20000, 人次成本: 10 })
+let token = sessionStorage.getItem('jh-admin') || '',
+  timer,
+  seq = 0,
+  hide
+const local = (t) => new Date(+new Date(t) + 28800000).toISOString(),
+  date = (t) => local(t).slice(0, 10),
+  stamp = (t) => local(t).slice(5, 16).replace('T', ' '),
+  hm = (t) => local(t).slice(11, 16)
+const span = (l) => hm(l.starts) + ' – ' + hm(+new Date(l.starts) + l.duration * 60000)
+const money = (n) => '¥' + Number(n).toLocaleString('zh-CN', { maximumFractionDigits: 2 })
+const name = (k) => s.value.children.find((v) => v.id === k)?.name || '—'
+const sku = (k) => s.value.products.find((v) => v.id === k)?.name || '—'
+const coach = (k) => s.value.staff.find((v) => v.id === k)?.name
+const admin = computed(() => s.value?.user.role === 'admin')
+const ids = computed(() => (admin.value ? [0, 1, 2, 3, 4, 5, 6, 7] : [0, 1, 2, 4]))
+const lessons = computed(() =>
+  s.value.lessons.filter(
+    (l) => date(l.starts) === day.value && (gym.value === '两馆合计' || l.gym === gym.value),
+  ),
+)
+const active = computed(() => lessons.value.filter((x) => x.state !== 'stopped'))
+const sum = (key) => active.value.reduce((n, l) => n + l[key], 0)
+const todo = computed(() => s.value.tickets.filter((x) => x.status === '待处理'))
+const metrics = computed(() => [
+  ['预约人次', sum('n'), '可开放 ' + sum('cap') + ' 席', 1],
+  ['已到课', sum('arrived'), '以教练点名为准', 1],
+  ['候补中', sum('waiting'), '排队及待确认', 4],
+  ['待处理', todo.value.length, '两馆工单合计', 4],
+])
+const chart = computed(() =>
+  Array.from({ length: 7 }, (_, i) => {
+    const d = date(Date.parse(day.value) + (i - 6) * 86400000)
+    const n = s.value.lessons
+      .filter(
+        (x) =>
+          date(x.starts) === d && (gym.value === '两馆合计' || x.gym === gym.value) && x.state !== 'stopped',
+      )
+      .reduce((n, l) => n + l.n, 0)
+    return { d, n }
+  }),
+)
+const max = computed(() => Math.max(1, ...chart.value.map((x) => x.n)))
+const members = computed(() =>
+  s.value.children.filter((x) =>
+    (x.name + ' P' + String(x.id).padStart(2, '0')).toLowerCase().includes(search.value.toLowerCase()),
+  ),
+)
+const cards = (k) => s.value.cards.filter((x) => x.kid === k)
+const l = computed(() => s.value.lessons.find((x) => x.id === selected.value))
+const roster = computed(() => s.value.bookings.filter((x) => x.lid === selected.value))
+const ticket = computed(() => s.value.tickets.find((x) => x.id === selected.value))
+const revenue = computed(() => calc.小卡 * 299 + calc.大卡 * 399),
+  seats = computed(() => calc.小卡 * 5 + calc.大卡 * 8)
+const label = (x) =>
+  ({
+    booked: '已预约',
+    attended: '已核销',
+    missed: '未到',
+    late: '晚取消',
+    cancelled: '已取消',
+    stopped: '停课',
+    paused: '暂停',
+    filled: '已补位',
+    excused: '已撤销异常',
+  })[x.state]
+const state = (x) =>
+  x.state === 'stopped'
+    ? '已停课'
+    : x.state === 'closed'
+      ? '已结课'
+      : x.starts <= s.value.now
+        ? '待结课'
+        : x.n >= x.cap
+          ? '满员'
+          : '开放中'
+function toast(t) {
+  msg.value = t
+  clearTimeout(hide)
+  hide = setTimeout(() => (msg.value = ''), 3600)
+}
+async function call(path, data) {
+  const r = await fetch('/api/' + path, {
+    method: data ? 'POST' : 'GET',
+    headers: {
+      Authorization: 'Bearer ' + token,
+      ...(data ? { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() } : {}),
+    },
+    body: data ? JSON.stringify(data) : undefined,
+  })
+  const json = await r.json()
+  if (!r.ok) {
+    if (r.status === 401) {
+      s.value = null
+      sessionStorage.removeItem('jh-admin')
+      clearInterval(timer)
+    }
+    throw Error(json.error)
+  }
+  return json
+}
+async function load() {
+  const i = ++seq,
+    data = await call('state')
+  if (seq !== i) return
+  s.value = data
+  day.value ||= data.today
+}
+async function start() {
+  try {
+    config.value = await call('config')
+    if (!token) {
+      if (!config.value.demo && !password.value) return
+      token = (await call('login', { role: 'admin', login: login.value, password: password.value })).token
+      sessionStorage.setItem('jh-admin', token)
+      password.value = ''
+    }
+    await load()
+    clearInterval(timer)
+    timer = setInterval(() => {
+      if (!pending.value && !panel.value) load().catch((e) => toast(e.message))
+    }, 6000)
+  } catch (e) {
+    token = ''
+    toast(e.message)
+  }
+}
+onMounted(start)
+onUnmounted(() => clearInterval(timer))
+async function logout() {
+  await call('logout')
+  clearInterval(timer)
+  sessionStorage.removeItem('jh-admin')
+  token = ''
+  s.value = null
+}
+async function submit(data) {
+  if (pending.value) return
+  pending.value = true
+  seq++
+  try {
+    await call('action', data)
+    panel.value = ''
+    await load()
+    toast('已保存，三端数据已同步')
+  } catch (e) {
+    toast(e.message)
+  } finally {
+    pending.value = false
+  }
+}
+function page(i) {
+  tab.value = i
+  panel.value = ''
+  window.scrollTo(0, 0)
+}
+function show(t, id = null) {
+  selected.value = id
+  panel.value = t
+  Object.keys(f).forEach((k) => delete f[k])
+  if (t === '新建档案') Object.assign(f, { role: 'student', level: '启蒙', age: 5 })
+  if (t === '新建班次')
+    Object.assign(f, {
+      gym: gym.value === '老馆' ? '老馆' : '新馆',
+      coach: s.value.staff[0]?.id,
+      level: '基础',
+      start: day.value,
+      time: '16:20',
+      cap: 5,
+      duration: 60,
+      memo: '路线记忆',
+      flag: true,
+    })
+  if (t === '场馆设置') {
+    const v = s.value.venues.find((v) => v.id === id)
+    Object.assign(f, { gym: id, phone: v.phone, address: v.address, memo: v.guide })
+  }
+}
+async function invite(role, kid, coach) {
+  if (!confirm('请核实本人身份、授权和监护关系。新码将替代旧码，确认签发？')) return
+  try {
+    const data = await call('invite', { role, kid, coach, name: f.name, level: f.level, age: f.age })
+    show('一次性绑定码')
+    f.code = data.code
+    await load()
+  } catch (e) {
+    toast(e.message)
+  }
+}
+function stop() {
+  if (confirm('确认停课并向全部已约学员退回次数？')) submit({ op: 'stop', lid: l.value.id })
+}
+function decide(flag) {
+  if (!f.memo?.trim()) return toast('请填写处理说明')
+  submit({ op: 'resolve', tid: ticket.value.id, flag, memo: f.memo })
+}
+const actions = {
+  invite: '签发绑定码',
+  book: '确认预约',
+  buy: '开卡',
+  move: '改约',
+  cancel: '取消预约',
+  queue: '候补',
+  leave: '退出候补',
+  ticket: '提交申请',
+  resolve: '审核工单',
+  check: '点名',
+  inspect: '点检',
+  feedback: '课后反馈',
+  settle: '结课',
+  clock: '调试时间',
+  stop: '停课',
+  lead: '登记线索',
+  schedule: '发布班次',
+  sale: '商品上下架',
+  stage: '更新跟进',
+  venue: '编辑场馆',
+  read: '已读消息',
+  shift: '调整生效日',
+}
+</script>
+<template>
+  <div v-if="msg" class="snack">{{ msg }}</div>
+  <form v-if="!s" class="login card" @submit.prevent="start">
+    <img src="/mark.svg" />
+    <h1>进化空间</h1>
+    <p>馆长工作台</p>
+    <input v-model="login" placeholder="账号" autocomplete="username" /><input
+      v-model="password"
+      type="password"
+      placeholder="密码"
+      autocomplete="current-password"
+    /><button>登录</button>
+  </form>
+  <template v-else>
+    <header>
+      <div class="flex brand">
+        <img src="/mark.svg" />
+        <div>进化空间<small>EVOLUTION PARKOUR</small></div>
+      </div>
+      <div class="flex">
+        <template v-if="s.demo"
+          ><a href="/student/" target="_blank">学员端 ↗</a><a href="/coach/" target="_blank">教练端 ↗</a
+          ><button class="ghost" @click="show('模拟时间')">模拟 {{ hm(s.now) }}</button></template
+        ><button class="ghost" @click="load">刷新</button><button class="plain" @click="logout">退出</button>
+      </div>
+    </header>
+    <aside>
+      <h2>馆长工作台</h2>
+      <template v-for="i in ids" :key="i"
+        ><small v-if="i === 0 || i === 4">{{ i === 0 ? '场馆运营' : '业务管理' }}</small
+        ><button :class="{ active: i === tab }" @click="page(i)">
+          <img :src="'/' + icons[i] + '.svg'" />{{ menu[i] }}
+        </button></template
+      >
+      <div class="profile">
+        <b>{{ s.user.name }}</b
+        ><small>{{ admin ? '两馆管理权限' : '前台查看权限' }}</small>
+      </div>
+    </aside>
+    <main>
+      <div class="between">
+        <div>
+          <h1>{{ menu[tab] }}</h1>
+          <p>{{ s.today }}　/　{{ s.demo ? '本地联调 · 虚构数据' : '平凉两馆' }}　·　每 6 秒刷新</p>
+        </div>
+        <div v-if="[0, 1, 4].includes(tab)" class="flex filters">
+          <input v-model="day" @change="day = day || s.today" type="date" /><button
+            v-for="g in ['两馆合计', '新馆', '老馆']"
+            :key="g"
+            :class="gym === g ? '' : 'ghost'"
+            @click="gym = g"
+          >
+            {{ g }}
+          </button>
+        </div>
+      </div>
+      <template v-if="tab === 0">
+        <div class="metrics">
+          <div class="card tap" v-for="m in metrics" :key="m[0]" @click="page(m[3])">
+            <div class="between">{{ m[0] }}<span>↗</span></div>
+            <strong>{{ m[1] }}</strong
+            ><small>{{ m[2] }}</small>
+          </div>
+        </div>
+        <div class="grid">
+          <div class="card">
+            <div class="between">
+              <h2>近 7 天预约</h2>
+              <span class="pill">{{ gym }}</span>
+            </div>
+            <div class="chart">
+              <div v-for="v in chart" :key="v.d">
+                {{ v.n }}<i :style="{ height: Math.max(2, (v.n / max) * 108) + 'px' }"></i
+                ><small>{{ v.d.slice(5) }}</small>
+              </div>
+            </div>
+          </div>
+          <div class="card">
+            <h2>今日待办</h2>
+            <div class="row tap" @click="page(4)">
+              待处理申请 <b>{{ todo.length }} 件 ›</b>
+            </div>
+            <div class="row tap" @click="page(1)">
+              待结课 <b>{{ active.filter((v) => v.state === 'open').length }} 场 ›</b>
+            </div>
+            <div v-if="admin" class="row tap" @click="page(7)">
+              操作记录 <b>{{ s.logs.length }} 条 ›</b>
+            </div>
+            <div v-if="admin" class="row tap" @click="page(6)">
+              咨询待跟进 <b>{{ s.leads.filter((v) => v.stage === '咨询').length }} 户 ›</b>
+            </div>
+          </div>
+        </div>
+      </template>
+      <div class="card" v-if="tab === 4">
+        <h2>两馆服务工单</h2>
+        <div v-if="!s.tickets.length" class="empty">暂无待办</div>
+        <div v-for="t in s.tickets" :key="t.id" class="row">
+          <div>
+            {{ t.kind }} · {{ t.kid ? name(t.kid) : t.name
+            }}<small>{{ stamp(t.created) }}　{{ t.memo }}</small>
+          </div>
+          <button class="ghost" @click="show('工单处理', t.id)">{{ t.status }} ›</button>
+        </div>
+      </div>
+      <div class="card" v-if="[0, 1, 4].includes(tab)">
+        <div class="between">
+          <h2>{{ tab === 4 ? '预约与候补' : tab === 1 ? '班次日历' : '课程概览' }}</h2>
+          <button v-if="tab === 1 && admin" @click="show('新建班次')">＋ 新建班次</button
+          ><button v-else class="plain" @click="page(1)">排课管理 ›</button>
+        </div>
+        <div v-if="tab === 1" class="flex dates">
+          <button
+            v-for="i in 7"
+            :key="i"
+            :class="day === date(Date.parse(s.today) + (i - 1) * 86400000) ? '' : 'ghost'"
+            @click="day = date(Date.parse(s.today) + (i - 1) * 86400000)"
+          >
+            {{ date(Date.parse(s.today) + (i - 1) * 86400000).slice(5) }}
+          </button>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th>时间</th>
+              <th>馆别与班型</th>
+              <th>教练</th>
+              <th>预约 / 容量</th>
+              <th>候补</th>
+              <th>实到</th>
+              <th>状态</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="x in lessons" :key="x.id">
+              <td>{{ span(x) }}</td>
+              <td>{{ x.gym }} · {{ x.level }}班</td>
+              <td>{{ x.teacher }}</td>
+              <td>{{ x.n }} / {{ x.cap }}</td>
+              <td>{{ x.waiting }}</td>
+              <td>{{ x.arrived }}</td>
+              <td>
+                <span class="pill">{{ state(x) }}</span>
+              </td>
+              <td><button class="plain" @click="show('班次名单', x.id)">查看名单</button></td>
+            </tr>
+          </tbody>
+        </table>
+        <div v-if="!lessons.length" class="empty">该日无班次 · 课表范围为近 90 天至未来 60 天</div>
+      </div>
+      <div v-if="tab === 2" class="card">
+        <div class="between">
+          <h2>学员档案</h2>
+          <button v-if="admin" @click="show('新建档案')">＋ 新建学员或教练</button
+          ><input v-model="search" placeholder="姓名或编号" />
+        </div>
+        <table>
+          <tr>
+            <th>学员</th>
+            <th>编号</th>
+            <th>分级</th>
+            <th>课程卡</th>
+            <th>通用 / 周内</th>
+            <th>操作</th>
+          </tr>
+          <tr v-for="x in members" :key="x.id">
+            <td>{{ x.name }}</td>
+            <td>P{{ String(x.id).padStart(2, '0') }}</td>
+            <td>{{ x.level }}班</td>
+            <td>{{ sku(cards(x.id).at(-1)?.sku) }}</td>
+            <td>{{ cards(x.id).at(-1)?.u ?? 0 }} / {{ cards(x.id).at(-1)?.w ?? 0 }}</td>
+            <td><button class="plain" @click="show('学员详情', x.id)">查看档案</button></td>
+          </tr>
+        </table>
+      </div>
+      <template v-if="tab === 3"
+        ><div class="card">
+          <h2>课程商品</h2>
+          <table>
+            <tr>
+              <th>产品</th>
+              <th>定价</th>
+              <th>通用</th>
+              <th>周内</th>
+              <th>有效期</th>
+              <th>用满均价</th>
+              <th>操作</th>
+            </tr>
+            <tr v-for="x in s.products" :key="x.id">
+              <td>{{ x.name }}</td>
+              <td>{{ money(x.price / 100) }}</td>
+              <td>{{ x.u }}</td>
+              <td>{{ x.w }}</td>
+              <td>{{ x.days ? x.days + ' 天' : '3 个自然月' }}</td>
+              <td>¥{{ (x.price / 100 / (x.u + x.w)).toFixed(2) }}</td>
+              <td>
+                <button class="plain" @click="submit({ op: 'sale', sku: x.id, flag: !x.enabled })">
+                  {{ x.enabled ? '暂停销售' : '恢复销售' }}
+                </button>
+              </td>
+            </tr>
+          </table>
+          <p>季卡只登记意向。停售不影响已购权益。</p>
+        </div>
+        <div class="card">
+          <h2>约课规则</h2>
+          <div
+            class="row"
+            v-for="v in [
+              ['开放窗口', '提前 168 小时'],
+              ['跨馆限制', '每天 1 场，同时待上最多 2 场'],
+              ['正常取消', '至少提前 2 小时'],
+              ['候补确认', '15 分钟，临近 30 分钟转人工'],
+              ['占位限制', '经复核后 7 天内同时待上限 1 场'],
+            ]"
+          >
+            {{ v[0] }}<b>{{ v[1] }}</b>
+          </div>
+        </div></template
+      >
+      <template v-if="tab === 5">
+        <div class="metrics">
+          <div class="card">
+            已付订单合计<strong>{{
+              money(
+                s.orders
+                  .filter((x) => ['模拟已付', '已付'].includes(x.status))
+                  .reduce((n, o) => n + o.cents, 0) / 100,
+              )
+            }}</strong
+            ><small>最近 500 单 · 含模拟</small>
+          </div>
+          <div class="card">
+            到课核销<strong>{{ s.bookings.filter((x) => x.state === 'attended').length }}</strong
+            ><small>近 90 天</small>
+          </div>
+          <div class="card">
+            老馆履约<strong>{{
+              s.bookings.filter(
+                (x) => x.state === 'attended' && s.lessons.find((l) => l.id === x.lid)?.gym === '老馆',
+              ).length
+            }}</strong
+            ><small>近 90 天 · 人次</small>
+          </div>
+          <div class="card">
+            退款待处理<strong>{{
+              s.tickets.filter((t) => t.kind === '退款' && t.status !== '已退回').length
+            }}</strong
+            ><small>申请数，不代表完成退款</small>
+          </div>
+        </div>
+        <div class="card">
+          <div class="between">
+            <h2>订单流水</h2>
+            <button class="ghost" @click="show('权益流水')">查看权益流水</button>
+          </div>
+          <table>
+            <tr>
+              <th>订单</th>
+              <th>售卡馆</th>
+              <th>学员</th>
+              <th>商品</th>
+              <th>金额</th>
+              <th>日期</th>
+              <th>状态</th>
+            </tr>
+            <tr v-for="o in s.orders" :key="o.id">
+              <td>#{{ o.id }}</td>
+              <td>{{ o.gym }}</td>
+              <td>{{ name(o.kid) }}</td>
+              <td>{{ sku(o.sku) }}</td>
+              <td>{{ money(o.cents / 100) }}</td>
+              <td>{{ stamp(o.created) }}</td>
+              <td>{{ o.status }}</td>
+            </tr>
+          </table>
+        </div>
+        <div class="card">
+          <h2>新馆月度测算</h2>
+          <div class="flex filters">
+            <label v-for="(v, k) in calc" :key="k"
+              >{{ k === '小卡' ? '轻享月卡数' : k === '大卡' ? '成长月卡数' : k
+              }}<input type="number" min="0" v-model.number="calc[k]"
+            /></label>
+          </div>
+          <div class="row">
+            售卡合计<b>{{ money(revenue) }}</b>
+          </div>
+          <div class="row">
+            用满人次<b>{{ seats }}</b>
+          </div>
+          <div class="row">
+            扣固定与人次成本后（未扣税费、获客和退款）<b>{{
+              money(revenue - seats * calc.人次成本 - calc.固定成本)
+            }}</b>
+          </div>
+        </div>
+      </template>
+      <template v-if="tab === 6"
+        ><div class="metrics">
+          <div class="card" v-for="(v, i) in ['累计登记', '已预约及后续', '到馆及购卡', '已购卡']" :key="v">
+            {{ v
+            }}<strong>{{
+              s.leads.filter(
+                (x) =>
+                  !i ||
+                  (i === 1
+                    ? x.stage !== '咨询'
+                    : i === 2
+                      ? ['已到馆', '已购卡'].includes(x.stage)
+                      : x.stage === '已购卡'),
+              ).length
+            }}</strong
+            ><small>最近 200 条线索</small>
+          </div>
+        </div>
+        <div class="card">
+          <div class="between">
+            <h2>体验跟进</h2>
+            <button @click="show('登记咨询')">＋ 新增咨询</button>
+          </div>
+          <table>
+            <tr>
+              <th>编号</th>
+              <th>来源</th>
+              <th>需求</th>
+              <th>登记</th>
+              <th>跟进阶段</th>
+            </tr>
+            <tr v-for="v in s.leads" :key="v.id">
+              <td>T{{ v.id }}</td>
+              <td>{{ v.source }}</td>
+              <td>{{ v.memo }}</td>
+              <td>{{ stamp(v.created) }}</td>
+              <td>
+                <select
+                  :value="v.stage"
+                  @change="submit({ op: 'stage', tid: v.id, kind: $event.target.value })"
+                >
+                  <option v-for="t in ['咨询', '已预约', '已到馆', '已购卡', '未到场']">{{ t }}</option>
+                </select>
+              </td>
+            </tr>
+          </table>
+        </div></template
+      >
+      <template v-if="tab === 7"
+        ><div class="card">
+          <h2>场馆指引</h2>
+          <div class="row" v-for="v in s.venues">
+            {{ v.id }} · {{ v.address || '地址待配置' }} {{ v.phone
+            }}<button class="ghost" @click="show('场馆设置', v.id)">编辑</button>
+          </div>
+          <details>
+            <summary>教练账号</summary>
+            <div class="row" v-for="u in s.staff">
+              {{ u.name }}<button class="ghost" @click="invite('coach', null, u.id)">签发绑定码</button>
+            </div>
+          </details>
+          <p>站内课前提醒提前 3 小时，周卡到期提前 2 天，月卡到期提前 7 天。微信订阅待配置。</p>
+        </div>
+        <div class="card">
+          <h2>操作记录 · 最近 100 笔</h2>
+          <div class="row" v-for="x in s.logs" :key="x.id">
+            {{ stamp(x.created) }}　{{ x.name }} · {{ actions[x.action] || x.action
+            }}<small
+              >{{ x.target.lid ? '班次 #' + x.target.lid : '' }}
+              {{ x.target.kid ? '学员 P' + x.target.kid : '' }}</small
+            >
+          </div>
+        </div></template
+      >
+    </main>
+    <div class="mask" v-if="panel" @click.self="panel = ''">
+      <section>
+        <div class="between">
+          <h1>{{ panel }}</h1>
+          <button class="ghost" @click="panel = ''">关闭</button>
+        </div>
+        <form v-if="panel === '新建档案'" @submit.prevent="invite(f.role)">
+          <label
+            >身份<select v-model="f.role">
+              <option value="student">学员</option>
+              <option value="coach">教练</option>
+            </select></label
+          ><label>姓名<input required maxlength="24" v-model.trim="f.name" /></label
+          ><template v-if="f.role === 'student'"
+            ><label>年龄<input type="number" min="3" max="18" v-model.number="f.age" /></label
+            ><label
+              >分级<select v-model="f.level">
+                <option>启蒙</option>
+                <option>基础</option>
+                <option>进阶</option>
+              </select></label
+            ></template
+          >
+          <p v-if="s.demo">联调环境请仅录入虚构信息。</p>
+          <button>建档并生成绑定码</button>
+        </form>
+        <template v-if="panel === '一次性绑定码'"
+          ><h2>{{ f.code }}</h2>
+          <p>15 分钟有效，仅展示一次。请当面交给已核验的监护人或教练。</p>
+          <p v-if="s.demo">本机为模拟登录，微信兑换需在正式环境验证。</p></template
+        >
+        <template v-if="panel === '班次名单' && l"
+          ><h2>{{ l.gym }} · {{ l.level }}班 · {{ span(l) }}</h2>
+          <p>{{ l.teacher }} · {{ l.zone }} · {{ l.checked ? '已点检' : '未点检' }} · {{ state(l) }}</p>
+          <div class="row">
+            实到 {{ l.arrived }} / {{ l.n
+            }}<b>到课率 {{ l.n ? ((l.arrived * 100) / l.n).toFixed(2) + '%' : '—' }}</b>
+          </div>
+          <div v-for="v in roster" :key="v.id" class="row">
+            {{ v.name }} P{{ v.kid }} <span class="pill">{{ v.checked ? '已到' : label(v) }}</span>
+          </div>
+          <h2>候补队列 · {{ l.waiting }}</h2>
+          <div class="row" v-for="v in s.queue.filter((q) => q.lid === l.id)">
+            {{ name(v.kid) }} <b>{{ v.until_at ? '保留至 ' + hm(v.until_at) : '等待补位' }}</b>
+          </div>
+          <button v-if="admin && l.starts > s.now && l.state === 'open'" class="warn" @click="stop">
+            停课并退回次数
+          </button></template
+        >
+        <form v-if="panel === '新建班次'" @submit.prevent="submit({ op: 'schedule', ...f })">
+          <label>上课日期<input type="date" required v-model="f.start" /></label
+          ><label
+            >场馆<select v-model="f.gym">
+              <option>新馆</option>
+              <option>老馆</option>
+            </select></label
+          ><label
+            >教练<select v-model="f.coach">
+              <option v-for="x in s.staff" :value="x.id">{{ x.name }}</option>
+            </select></label
+          ><label
+            >班型<select v-model="f.level">
+              <option>基础</option>
+              <option>启蒙</option>
+              <option>进阶</option>
+            </select></label
+          ><label>课程主题<input v-model.trim="f.memo" required /></label>
+          <div class="flex">
+            <label>开课时间<input v-model="f.time" type="time" /></label
+            ><label
+              >时长<select v-model.number="f.duration">
+                <option>60</option>
+                <option v-if="f.gym === '老馆'">90</option>
+              </select></label
+            ><label>人数<input type="number" min="1" max="8" v-model.number="f.cap" /></label>
+          </div>
+          <label><input type="checkbox" v-model="f.flag" /> 开放周卡体验</label>
+          <p>同馆转场预留 10 分钟，跨馆预留 30 分钟。</p>
+          <button>检查冲突并发布</button>
+        </form>
+        <template v-if="panel === '学员详情'"
+          ><h2>{{ name(selected) }} · P{{ selected }}</h2>
+          <div v-for="c in cards(selected)" class="row">
+            {{ sku(c.sku) }} 至 {{ c.ends }}<b>通用 {{ c.u }} · 周内 {{ c.w }}</b>
+          </div>
+          <button v-if="admin" @click="invite('student', selected)">签发监护人绑定码</button>
+          <h2>预约记录</h2>
+          <div
+            class="row tap"
+            v-for="x in s.bookings.filter((b) => b.kid === selected)"
+            @click="show('班次名单', x.lid)"
+          >
+            {{ x.day }} 班次 #{{ x.lid }} <b>{{ label(x) }} ›</b>
+          </div></template
+        >
+        <template v-if="panel === '工单处理'"
+          ><h2>{{ ticket.kind }} · {{ ticket.kid ? name(ticket.kid) : ticket.name }}</h2>
+          <p>{{ ticket.memo }}</p>
+          <p v-if="ticket.days">申请 {{ ticket.days }} 天，批准后顺延并释放这段时间内的预约。</p>
+          <p v-if="ticket.bid">预约 #{{ ticket.bid }}</p>
+          <div v-if="ticket.kid" v-for="b in s.bookings.filter((x) => x.kid === ticket.kid)" class="row">
+            #{{ b.id }}　{{ b.day }}<b>{{ label(b) }}</b>
+          </div>
+          <template v-if="ticket.status === '待处理' && admin">
+            <textarea v-model="f.memo" placeholder="处理说明" />
+            <div class="flex">
+              <button class="ghost" @click="decide(false)">退回补充</button
+              ><button @click="decide(true)">{{ ticket.kind === '退款' ? '转财务复核' : '确认受理' }}</button>
+            </div></template
+          >
+          <p v-else>{{ ticket.status }} · {{ ticket.reply }}</p></template
+        >
+        <form
+          v-if="panel === '登记咨询' || panel === '场馆设置'"
+          @submit.prevent="submit({ op: f.gym ? 'venue' : 'lead', ...f })"
+        >
+          <template v-if="f.gym"
+            ><label>详细地址<input required v-model.trim="f.address" /></label
+            ><label>前台电话<input required v-model.trim="f.phone" /></label></template
+          ><label v-else>来源<input required v-model.trim="f.name" /></label
+          ><textarea
+            required
+            v-model.trim="f.memo"
+            :placeholder="f.gym ? '停车和接送说明' : '体验需求，不填写敏感信息'"
+          /><button>保存</button>
+        </form>
+        <template v-if="panel === '权益流水'"
+          ><div class="row" v-for="x in s.ledger">
+            卡 #{{ x.cid }} · {{ x.op }} <b>通用 {{ x.du }} / 周内 {{ x.dw }}</b>
+          </div></template
+        >
+        <template v-if="panel === '模拟时间'"
+          ><p>仅本地联调，可将两馆时间向前推进至当日指定时间。</p>
+          <input type="time" v-model="time" /><button @click="submit({ op: 'clock', time })">
+            同步三端
+          </button></template
+        >
+      </section>
+    </div></template
+  >
+</template>
