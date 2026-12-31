@@ -130,7 +130,9 @@ export function useMobile(role) {
       let code
       if (!demo) {
         // #ifdef MP-WEIXIN
-        code = (await uni.login({ provider: 'weixin' })).code
+        code = config.cloudLogin
+          ? (await wx.cloud.callFunction({ name: 'jinhua-login' })).result
+          : (await uni.login({ provider: 'weixin' })).code
         // #endif
         if (!code) throw Error('请通过微信登录进化空间')
       }
@@ -170,7 +172,7 @@ export function useMobile(role) {
           })
       }, 5000)
     } catch (e) {
-      error.value = e.message
+      error.value = e.message || '微信登录暂时不可用，请稍后重试'
     } finally {
       authenticating = false
     }

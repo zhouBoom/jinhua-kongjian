@@ -1,6 +1,6 @@
 # 进化空间
 
-少儿跑酷馆的两馆预约系统。学员端、教练端和馆长 Web 后台使用同一套 API 与 PostgreSQL。当前为开发联调版，使用虚构家庭和模拟订单。切勿在联调环境录入真实儿童信息。
+少儿跑酷馆的两馆预约系统。学员端、教练端和馆长 Web 后台使用同一套 API 与 PostgreSQL。本机联调使用虚构家庭和模拟订单，云端测试环境独立建库。切勿在联调环境录入真实儿童信息。
 
 ## 在本机运行
 
@@ -35,7 +35,17 @@ macOS 也可以双击仓库根目录的 `启动进化空间.command`。服务仅
 
 学员和教练共用一个「进化空间」微信小程序和一个 AppID。独立 Web 管理后台使用同一套 API。项目采用 uni-app、Vue 3 和 JavaScript。执行 `npm run wechat` 后，导入 `student/dist/build/weixin/`。未设置 AppID 的包使用游客配置和本机服务，仅供开发者工具联调。手机上的 127.0.0.1 无法访问电脑。
 
-生产构建时指定 `WX_APPID`。访问已关联的云托管时同时指定 `VITE_WX_ENV` 和 `VITE_WX_SERVICE`，客户端使用 wx.cloud.callContainer。也可改用 `VITE_API_URL` 指定 HTTPS 根地址，不能混用。服务端仍通过微信接口验证登录，必须能访问微信 API。Web 后台独立通过 HTTPS 访问。小程序名称最终以公众平台审核为准。
+指定 `WX_APPID` 时，合并包输出到 `dist/进化空间/`，保留原测试号目录。访问已关联的云托管时同时指定 `VITE_WX_ENV` 和 `VITE_WX_SERVICE`，客户端使用 wx.cloud.callContainer。也可改用 `VITE_API_URL` 指定 HTTPS 根地址，不能混用。可通过微信接口或云函数验证登录。Web 后台独立通过 HTTPS 访问。小程序名称最终以公众平台审核为准。
+
+### 免费体验环境
+
+本地文件 `.env.wechat.local` 只放 `WX_APPID`、`VITE_WX_ENV` 和 `VITE_WX_SERVICE`。运行 `node --env-file=.env.wechat.local scripts/wechat.mjs` 编译，使用微信开发者工具导入 `dist/进化空间/`。如果同一 AppID 已有其他线上业务，仅在开发者工具调试。上传、提审和发布都要另行确认。
+
+1. 云端试用 PostgreSQL 的微型规格不支持直连。新环境先在数据库专用的私有 schema `jinhua` 内执行 `admin/server/schema.sql`，撤销 public、anon、authenticated 和 service_role 对该 schema 及其对象的访问。再安装 `admin/server/cloudbase.sql`。保持业务表不在 public 下。请勿将本地测试数据或部署目录内的密钥放入构建包。
+2. 单独生成三组 32 字节随机数，十六进制编码后分别用于 `JH_SYNC_KEY`、`JH_LOGIN_KEY` 和 `COACH_PHONE_KEY`。在私有表 `jinhua.sync_state` 写入 singleton=true 和 JH_SYNC_KEY 字符串的 SHA-256 十六进制摘要。首次创建馆长时沿用 setup.mjs 的 scrypt 和独立盐值。不要在 SQL 中写入明文密码。
+3. 事件云函数 `functions/jinhua-login` 使用 `JH_MINI_ID` 和 `JH_LOGIN_KEY`，只读取微信运行环境提供的身份。云托管配置相同的 `JH_LOGIN_KEY`，另设 `WX_APPID`、`JH_ENV`、`JH_PUBLISH_KEY`、`JH_SYNC_KEY` 和 `COACH_PHONE_KEY`。试用时 `WX_PHONE_LIMIT=0`。首次登录短票据 90 秒有效且只能用一次。手机号和小程序码另需配置微信接口。
+4. 体验模式由后端在内存中通过 PGlite 执行业务事务。版本不一致时从私有表重新加载快照，只有版本匹配的变更才能原子提交。所有写入必须通过服务进行。维护时若手动执行 SQL，须同步增加 revision 并检查自增序列。限定小规模功能验证使用，空闲缩容后定时处理会延至下一次访问。正式运营前需解决数据备份、连接容量、独立账号、定时任务与域名问题。
+5. `node scripts/local.mjs --test --trial` 在本机临时库中模拟数据接口，验证业务流程、并发冲突和恢复。不会接触云端。直连模式保留原有 `DATABASE_URL` 方案，不能同时配置 `JH_ENV`。
 
 ### 教练和家长登录
 
@@ -51,7 +61,7 @@ macOS 也可以双击仓库根目录的 `启动进化空间.command`。服务仅
 
 1. 为服务和数据库配置同地域 [VPC 内网](https://docs.cloudbase.net/run/deploy/networking/internal-link)，限制数据库访问来源。服务需要访问微信登录接口。为数据库启用加密连接、[自动备份和日志备份](https://cloud.tencent.com/document/product/409/94889)，并实测恢复。为常驻提醒任务保留运行实例，按实例数控制连接池总量。
 2. 从密钥管理服务注入 `DATABASE_URL`。在迁移环境中额外注入 `ADMIN_LOGIN`、`ADMIN_PASSWORD`，运行 `node admin/server/setup.mjs` 创建表和首个馆长。该脚本只建缺失表及初始数据，不载入测试数据，不能替代将来的版本化迁移。日常服务使用权限受限的数据库账号。
-3. 根目录 `Dockerfile` 构建馆长页面及 API。启动入口为 `node admin/server/index.mjs`，端口默认 8080，健康检查 `/health`。配置正式域名、HTTPS、`WX_APPID`、`WX_SECRET` 和请求域名白名单。线上登录不允许选择模拟身份。未实际购买或部署云资源。
+3. 根目录 `Dockerfile` 构建馆长页面及 API。启动入口为 `node admin/server/index.mjs`，端口默认 8080，健康检查 `/health`。配置正式域名、HTTPS、`WX_APPID`、`WX_SECRET` 和请求域名白名单。线上登录不允许选择模拟身份。该直连部署方式需支持 PostgreSQL 协议的实例。
 4. 馆长登录后台，在“学员管理”新建学员或教练，核验身份及监护关系后签发 15 分钟有效的单次绑定码。微信端首次登录出现未绑定提示后输入绑定码。教练使用独立入口。正式版须在微信真机复测。
 5. 正式环境关闭模拟收款和模拟时钟。此版本不能作为实际收款、开卡或财务结算系统。未实现微信支付和退款回调、微信订阅投递、季卡分月实际发放、旧课包批量迁移、按器材冲突排课、前台代约和人工候补、正式跨馆分账。退款及出勤更正仅受理工单。站内消息不等同于外部推送。
 6. 对外试运营前还需完成监护人授权和隐私流程、预收费与退费流程核验、支付对账、容量压测、故障恢复、权限复核和真机验收。目前写操作通过 PostgreSQL 事务级咨询锁串行处理，便于两馆试点验证。扩大规模前应按压测结果细化锁粒度和调度方式。

@@ -1,3 +1,4 @@
+import { consumeTicket } from './ticket.mjs'
 import { phoneEnabled, phoneKey, verifiedKey, miniCode } from './wechat.mjs'
 import { issue, attribute, linkFamily } from './referrals.mjs'
 import Fastify from 'fastify'
@@ -46,7 +47,11 @@ export async function server(pool, demo = false) {
     await pool.query('select 1')
     return { ok: true }
   })
-  app.get('/api/config', async () => ({ demo, phone: !demo && (await phoneEnabled(pool)) }))
+  app.get('/api/config', async () => ({
+    demo,
+    cloudLogin: !demo && !!process.env.JH_LOGIN_KEY,
+    phone: !demo && (await phoneEnabled(pool)),
+  }))
   app.post(
     '/api/login',
     { config: { rateLimit: { max: demo ? 300 : 12, timeWindow: 60000 } } },
@@ -65,11 +70,17 @@ export async function server(pool, demo = false) {
         const appid = process.env.WX_APPID,
           secret = process.env.WX_SECRET
         invalid(typeof code === 'string', '请使用微信登录', 401)
-        invalid(appid && secret, '请配置微信登录', 503)
-        const url = new URL('https://api.weixin.qq.com/sns/jscode2session')
-        url.search = new URLSearchParams({ appid, secret, js_code: code, grant_type: 'authorization_code' })
-        const { openid } = await (await fetch(url, { signal: AbortSignal.timeout(6000) })).json()
-        invalid(openid, '微信授权失败', 401)
+        let openid
+        if (process.env.JH_LOGIN_KEY) {
+          openid = await consumeTicket(pool, code)
+        } else {
+          invalid(appid && secret, '请配置微信登录', 503)
+          const url = new URL('https://api.weixin.qq.com/sns/jscode2session')
+          url.search = new URLSearchParams({ appid, secret, js_code: code, grant_type: 'authorization_code' })
+          const wxResult = await (await fetch(url, { signal: AbortSignal.timeout(6000) })).json()
+          openid = wxResult.openid
+          invalid(openid, '微信授权失败', 401)
+        }
         const visitor = hash(appid + ':' + openid)
         if (ref) await transaction(pool, (db) => attribute(db, visitor, ref, openid))
         const key = phoneCode && role === 'auto' ? await verifiedKey(pool, phoneCode) : null
@@ -309,9 +320,22 @@ export async function server(pool, demo = false) {
     })
   })
   const run = () => transaction(pool, async (db) => (await domain(db, demo)).tick())
-  const timer = setInterval(() => run().catch((e) => console.error('scheduler', e.code)), 30000)
-  timer.unref()
-  app.addHook('onClose', async () => clearInterval(timer))
+  // A scaled-to-zero trial has no continuous worker. Run time-based
+  // transitions on demand and avoid keeping the shared database busy.
+  if (pool.cloudTrial) {
+    let last = 0
+    app.addHook('preHandler', async (req) => {
+      if (req.url.startsWith('/api/state') && req.headers.authorization && Date.now() - last >= 30000) {
+        await auth(req)
+        await run()
+        last = Date.now()
+      }
+    })
+  } else {
+    const timer = setInterval(() => run().catch((e) => console.error('scheduler', e.code)), 30000)
+    timer.unref()
+    app.addHook('onClose', async () => clearInterval(timer))
+  }
   for (const [prefix, path] of [
     ['/student/', '../../student/dist/build/h5'],
     ['/coach/', '../../coach/dist/build/h5'],
@@ -339,12 +363,14 @@ export async function server(pool, demo = false) {
   return app
 }
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  if (!process.env.DATABASE_URL) throw Error('请设置 DATABASE_URL')
-  const pool = new pg.Pool({
-    connectionString: process.env.DATABASE_URL,
-    max: 8,
-    connectionTimeoutMillis: 5000,
-  })
+  if (!process.env.DATABASE_URL && !process.env.JH_ENV) throw Error('请设置 DATABASE_URL')
+  const pool = process.env.JH_ENV
+    ? (await import('./cloudbase.mjs')).cloudPool(process.env)
+    : new pg.Pool({
+        connectionString: process.env.DATABASE_URL,
+        max: 8,
+        connectionTimeoutMillis: 5000,
+      })
   await pool.query('select 1 from users limit 1')
   const app = await server(pool)
   await app.listen({ host: '0.0.0.0', port: Number(process.env.PORT || 8080) })

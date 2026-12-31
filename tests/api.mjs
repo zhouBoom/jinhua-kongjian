@@ -195,6 +195,7 @@ export default async function run(app, pool) {
     await production.close()
   }
   await (await import('./wechat.mjs')).testWechat(app, pool)
+  if (pool.cloudTrial) return
   // Drop one idle connection owned by this disposable test database.
   const control = await pool.connect()
   const idle = await pool.connect()

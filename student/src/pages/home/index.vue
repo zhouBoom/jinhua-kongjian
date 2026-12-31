@@ -314,10 +314,14 @@ function moving() {
         ><text v-if="s && s.demo" class="time" @click="clock">模拟 {{ hm(s.now) }}</text
         ><image v-if="s" class="tap" src="/static/RefreshCw.svg" @click="reload" /></view
     ></view>
+    <view v-if="!s && !unbound && !error" class="card">
+      <view class="bold">正在登录进化空间…</view>
+      <view class="sub">首次连接可能需要几秒钟</view>
+    </view>
     <view v-if="error" class="page-error" @click="boot()">{{ error }} · 点击重试</view>
     <view v-if="unbound || (error && !s)" class="card">
       <view class="title">欢迎来到进化空间</view>
-      <view class="tip">首次到馆请向馆长领取绑定码。家长绑定孩子后即可查看课表和约课。</view>
+      <view class="tip">首次到馆请向馆长领取绑定码。家长绑定孩子后即可约课，教练绑定后进入工作台。</view>
       <button v-if="unified && phone" class="button" open-type="getPhoneNumber" @getphonenumber="quickLogin">
         微信手机号快捷登录
       </button>

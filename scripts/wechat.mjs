@@ -3,7 +3,7 @@ import { readFileSync, writeFileSync, cpSync, mkdirSync, mkdtempSync, rmSync } f
 import { resolve } from 'node:path'
 import { execFileSync } from 'node:child_process'
 const dir = mkdtempSync(resolve('student/.weixin-'))
-const output = resolve('student/dist/build/weixin')
+const output = resolve(process.env.WX_APPID ? 'dist/进化空间' : 'student/dist/build/weixin')
 const read = (p) => readFileSync(p, 'utf8')
 try {
   cpSync('student/src', dir, { recursive: true })

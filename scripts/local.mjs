@@ -37,21 +37,26 @@ async function stop() {
 }
 try {
   const read = (file) => readFileSync(file, 'utf8')
-  await transaction(pool, async ({ q, one }) => {
-    await q(read('admin/server/schema.sql'))
-    if (!(await one('select 1 from runtime'))) await q(read('scripts/seed.sql'))
-  })
-  app = await server(pool, true)
-  if (test) {
-    if (ui) await (await import('../tests/ui.mjs')).default(app, pool)
-    else await (await import('../tests/api.mjs')).default(app, pool)
+  if (test && process.argv.includes('--trial')) {
+    await (await import('../tests/trial.mjs')).default(pool)
     await stop()
   } else {
-    await app.listen({ host: '127.0.0.1', port: 3188 })
-    console.log(
-      '进化空间 · 本机联调\n学员 http://127.0.0.1:3188/student/\n教练 http://127.0.0.1:3188/coach/\n馆长 http://127.0.0.1:3188/',
-    )
-    for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, stop)
+    await transaction(pool, async ({ q, one }) => {
+      await q(read('admin/server/schema.sql'))
+      if (!(await one('select 1 from runtime'))) await q(read('scripts/seed.sql'))
+    })
+    app = await server(pool, true)
+    if (test) {
+      if (ui) await (await import('../tests/ui.mjs')).default(app, pool)
+      else await (await import('../tests/api.mjs')).default(app, pool)
+      await stop()
+    } else {
+      await app.listen({ host: '127.0.0.1', port: 3188 })
+      console.log(
+        '进化空间 · 本机联调\n学员 http://127.0.0.1:3188/student/\n教练 http://127.0.0.1:3188/coach/\n馆长 http://127.0.0.1:3188/',
+      )
+      for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, stop)
+    }
   }
 } catch (e) {
   await stop()
