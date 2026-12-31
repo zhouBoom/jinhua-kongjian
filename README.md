@@ -57,7 +57,7 @@ macOS 也可以双击仓库根目录的 `启动进化空间.command`。服务仅
 
 ### 微信手机号核验排查
 
-- PG 环境云函数 V2 的微信 OpenAPI 需要独立鉴权。参照[腾讯云说明](https://docs.cloudbase.net/faq/knowledge/pg-cloud-call-invalid-access-token)，只在云函数 `jinhua-login` 中配置最小权限子账号的 `TCB_SECRET_ID` 和 `TCB_SECRET_KEY`。不要使用主账号密钥，避免通过聊天、日志、小程序或仓库传递凭证。重新部署应保留现有环境变量。
+- PG 环境云函数 V2 的微信 OpenAPI 需要独立鉴权。参照[腾讯云说明](https://docs.cloudbase.net/faq/knowledge/pg-cloud-call-invalid-access-token)，只在云函数 `jinhua-login` 中配置最小权限子账号的 `JH_WX_CALL_ID` 和 `JH_WX_CALL_KEY`。不要使用主账号密钥，避免通过聊天、日志、小程序或仓库传递凭证。重新部署应保留现有环境变量。
 - 另一种已支持的方式是用现有小程序服务端密钥兑换微信动态码。在后端安全配置 `WX_SECRET`，设 `WX_CLOUD_PHONE=0`，保留 `JH_LOGIN_KEY` 及内部调用上限。不要重置其他线上业务仍在使用的密钥。
 - 「云凭证」指云调用鉴权失败。「权限」需检查云函数的微信接口授权。「预检」需检查后端连通性。「数据」指来源或号码格式不符。C 表示微信动态码兑换，D 表示旧版开放数据读取。内部预留次数只表示尝试数，不代表微信计费、剩余额度或开通情况。
 

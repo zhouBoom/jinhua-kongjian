@@ -5,7 +5,7 @@ cloud.init({ env: cloud.DYNAMIC_CURRENT_ENV })
 // PG cloud calls can require a separate, least-privilege CAM identity.
 // Never derive this identity or accept a phone number from the caller.
 function phoneClient() {
-  const { TCB_SECRET_ID: secretId, TCB_SECRET_KEY: secretKey } = process.env
+  const { JH_WX_CALL_ID: secretId, JH_WX_CALL_KEY: secretKey } = process.env
   if (!secretId && !secretKey) return cloud
   if (!secretId || !secretKey) throw Error('config')
   return cloud.createNewInstance({ env: cloud.DYNAMIC_CURRENT_ENV, secretId, secretKey })
@@ -17,7 +17,10 @@ function failure(stage, error) {
   const raw = String(error?.errCode ?? error?.errcode ?? error?.code ?? '')
   const code = /^-?[1-9][0-9]{0,6}$/.test(raw) ? raw : ''
   if (error?.message === 'config') return { phoneError: '云端手机号配置不完整（配置）' }
-  if (code === '-501001' || /INVALID_ACCESS_TOKEN|JsonWebTokenError/.test(error?.errMsg || ''))
+  const msg = String(error?.errMsg || error?.message || '')
+  if (/not authorized to perform operation|unauthorizedoperation/i.test(msg))
+    return { phoneError: '云账号缺少调用权限（云授权）' }
+  if (/INVALID_ACCESS_TOKEN|JsonWebTokenError/.test(msg))
     return { phoneError: '微信云调用鉴权失败（云凭证）' }
   if (code === '-604101') return { phoneError: '云函数缺少微信接口权限（权限）' }
   if (stage === 'reserve') return { phoneError: '验证服务连接失败（预检）' }

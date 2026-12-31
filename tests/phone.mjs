@@ -33,10 +33,10 @@ export async function phoneFlow({ official, post, admin, student }) {
     }
     const load = createRequire(import.meta.url)
     const entry = {}
-    const fnEnv = { ...env, TCB_SECRET_ID: 'test-id', TCB_SECRET_KEY: 'test-key' }
+    const fnEnv = { ...env, JH_WX_CALL_ID: 'test-id', JH_WX_CALL_KEY: 'test-key' }
     runtime.createNewInstance = ({ secretId, secretKey }) => {
-      assert.equal(secretId, fnEnv.TCB_SECRET_ID)
-      assert.equal(secretKey, fnEnv.TCB_SECRET_KEY)
+      assert.equal(secretId, fnEnv.JH_WX_CALL_ID)
+      assert.equal(secretKey, fnEnv.JH_WX_CALL_KEY)
       return runtime
     }
     const fetch = async (url, { body }) => {
@@ -69,11 +69,16 @@ export async function phoneFlow({ official, post, admin, student }) {
       [40029, 'C40029'],
     ]) {
       runtime.openapi.phonenumber.getPhoneNumber = async () => {
-        throw { errCode, errMsg: phone }
+        throw { errCode, errMsg: (errCode === -501001 ? 'INVALID_ACCESS_TOKEN ' : '') + phone }
       }
       const r = await entry.main({ phoneCode: 'invalid', cloudID: 'trusted' })
       assert(r.phoneError.includes(hint) && !r.phoneError.includes(phone))
     }
+    runtime.openapi.phonenumber.getPhoneNumber = async () => {
+      throw { errCode: -501001, errMsg: 'not authorized to perform operation (tcb:*)' }
+    }
+    const denied = await entry.main({ phoneCode: 'invalid' })
+    assert.equal(denied.phoneError, '云账号缺少调用权限（云授权）')
     runtime.openapi.phonenumber.getPhoneNumber = verifyCode
     const code = await entry.main({ phoneCode: 'verified' })
     assert(!Buffer.from(code.split('.')[0], 'base64url').toString().includes(phone))
