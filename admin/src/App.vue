@@ -284,7 +284,7 @@ async function staffAccess(coach, revoke = false) {
         ? '教练登录权限已解除'
         : config.value.phone
           ? '已保存，教练可验证手机号登录'
-          : '已保存，测试微信可输入该手机号登录',
+          : '已保存，体验登录仅限指定测试账号',
     )
   } catch (e) {
     toast(e.message)

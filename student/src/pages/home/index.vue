@@ -396,7 +396,7 @@ async function withdrawVisit() {
           ><view class="title bold">手机号登录</view
           ><view class="tap link" @click="chooseNumber = false">关闭</view></view
         >
-        <view class="sub">内部测试 · 输入教练或监护人手机号，免验证码</view>
+        <view class="sub">请输入馆长提供的测试手机号，无需验证码。</view>
         <input
           class="login-number"
           type="number"
@@ -410,7 +410,7 @@ async function withdrawVisit() {
         <view v-if="numberError" class="number-error">{{ numberError }}</view>
         <view class="button" @click="enterNumber">进入进化空间</view>
         <view class="sub" style="margin-top: 12px; text-align: center"
-          >系统自动识别身份，新用户进入学员端</view
+          >仅指定号码可进入测试账号，其他号码以访客身份浏览</view
         >
       </view>
     </view>

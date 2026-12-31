@@ -210,6 +210,10 @@ export function useMobile(role) {
       coachAccess.value = (demo && !login.guestToken) || !!login.hasCoach
       studentReady.value = !!login.studentReady
       if (login.guestToken) {
+        if (enteredNumber && !studentReady.value) {
+          previewNumber = ''
+          toast('非测试号码，已进入访客模式')
+        }
         if ((grant || enteredNumber) && studentReady.value) toast('已登录学员端，可预约体验课')
         token = login.guestToken
         unbound.value = true

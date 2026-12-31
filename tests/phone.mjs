@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import vm from 'node:vm'
+import { phoneKey } from '../admin/server/wechat.mjs'
 
 // Exercise the deployed cloud handler with a simulated WeChat runtime and the real API/database.
 export async function phoneFlow({ official, post, admin, student }) {
@@ -123,35 +124,58 @@ export async function phoneFlow({ official, post, admin, student }) {
     OPENID = 'preview-owner'
     const preview = (previewPhone, extra = {}, status) =>
       login({}, { preview: true, previewPhone, ...extra }, status)
-    const teacherNumber = '13900000123'
-    await preview(teacherNumber, {}, 403)
-    env.JH_PREVIEW_VISITOR = createHash('sha256')
-      .update(env.WX_APPID + ':' + OPENID)
-      .digest('hex')
+    const teacherNumber = '13900000001',
+      testNumber = '13900000002'
+    const staff = await post(official, 'staff-access', { name: '测试教练', phone: teacherNumber }, admin)
+    const testKid = await save({ ...child, phone: testNumber })
+    const group = {
+      coach: staff.id,
+      kid: testKid.id,
+      coachKey: phoneKey(teacherNumber, false),
+      kidKey: phoneKey(testNumber, false),
+      kids: [testKid.id],
+      lessons: [1],
+    }
     env.JH_PREVIEW_UNTIL = new Date(Date.now() + 60000).toISOString()
     env.WX_PHONE_LIMIT = '0'
     env.WX_CLOUD_PHONE = '0'
+    delete env.JH_PREVIEW_GROUP
+    await preview(teacherNumber, {}, 403)
+    env.JH_PREVIEW_GROUP = JSON.stringify(group)
     assert((await preview()).preview)
     await preview('invalid', {}, 400)
     assert.equal((await preview(teacherNumber)).role, 'coach')
-    assert.equal((await preview(teacherNumber, { role: 'coach' })).role, 'coach')
-    assert.equal((await preview()).role, 'student')
     assert.equal((await preview(teacherNumber, { familyOnly: true })).role, 'student')
-    assert((await preview('13900000999')).guestToken)
-    const linked = await preview(phone)
-    assert.equal((await state(linked.token)).children[0].id, id)
-    await save({ kid: id, revoke: true })
-    await state(linked.token, 401)
-    assert((await preview(phone)).guestToken)
     OPENID = 'another-account'
-    await preview(teacherNumber, {}, 403)
-    OPENID = 'preview-owner'
+    assert((await preview()).preview)
+    const c = await preview(teacherNumber, { role: 'coach' })
+    assert.equal((await state(c.token)).user.id, staff.id)
+    const linked = await preview(testNumber)
+    assert.deepEqual(
+      (await state(linked.token)).children.map((x) => x.id),
+      [testKid.id],
+    )
+    for (const other of [phone, '13900000123', '13900000999']) {
+      const g = await preview(other)
+      assert(g.guestToken && !g.token && !g.studentReady && !g.hasCoach)
+      await state(g.guestToken, 401)
+    }
+    await preview('13900000123', { role: 'coach' }, 403)
+    await preview(teacherNumber, { preview: false }, 403)
+    await post(official, 'action', { op: 'inspect', lid: 2 }, c.token, 403)
+    await post(official, 'action', { op: 'book', lid: 2, kid: testKid.id }, linked.token, 403)
+    await save({ ...child, phone: testNumber })
+    assert.equal((await state(linked.token)).children.length, 1)
+    await save({ kid: testKid.id, revoke: true })
+    await state(linked.token, 401)
+    assert((await preview(testNumber)).guestToken)
     env.JH_PREVIEW_UNTIL = new Date(Date.now() - 1).toISOString()
     await preview(teacherNumber, {}, 403)
-    console.log('✓ 测试微信白名单、后台手机号分流、切换身份、号码撤权、到期关闭')
+    await state(c.token, 401)
+    console.log('✓ 多微信体验、指定测试账号、普通教练及学员隔离、同号不串户、换号撤权和到期关闭')
   } finally {
     for (const key of [
-      'JH_PREVIEW_VISITOR',
+      'JH_PREVIEW_GROUP',
       'JH_PREVIEW_UNTIL',
       'JH_LOGIN_KEY',
       'JH_MINI_ID',

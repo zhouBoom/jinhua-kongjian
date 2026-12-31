@@ -1,4 +1,4 @@
-import { previewAllowed, previewLogin } from './preview.mjs'
+import { previewAllowed, previewLogin, previewScope } from './preview.mjs'
 import { visitRoutes, myVisit } from './visit.mjs'
 import { consumeTicket } from './ticket.mjs'
 import { phoneEnabled, reservePhone, phoneKey, verifiedKey, miniCode } from './wechat.mjs'
@@ -102,7 +102,7 @@ export async function server(pool, demo = false) {
         const visitor = hash(appid + ':' + openid)
         const preview = req.body.preview === true && previewAllowed(visitor)
         if (req.body.previewPhone !== undefined) {
-          invalid(preview && !proof && !invite && !phoneCode, '仅指定测试微信可用', 403)
+          invalid(preview && !proof && !invite && !phoneCode, '仅限有效的体验登录', 403)
           return previewLogin(pool, visitor, req.body.previewPhone, role, req.body.familyOnly === true)
         }
         if (ref) await transaction(pool, (db) => attribute(db, visitor, ref, openid))
@@ -205,10 +205,11 @@ export async function server(pool, demo = false) {
     const {
       rows: [user],
     } = await pool.query(
-      `select u.id,u.name,u.role from users u join sessions s on s.uid=u.id where token=$1 and expires>now() and active`,
+      `select u.id,u.name,u.role,coalesce(s.visitor like 'trial:%',false) as preview from users u join sessions s on s.uid=u.id where token=$1 and expires>now() and active`,
       [getToken(req)],
     )
     invalid(user, '登录已过期', 401)
+    if (!user.preview) delete user.preview
     return user
   }
   app.post('/api/guardian-access', async (req) => saveGuardian(pool, await auth(req), req.body || {}, demo))
@@ -319,9 +320,16 @@ export async function server(pool, demo = false) {
     return transaction(
       pool,
       async (db) => {
+        const allowed = await previewScope(db, u)
         const state = await (
           await domain(db, demo, u)
         ).state(req.query.kid ? Number(req.query.kid) : undefined)
+        if (allowed) {
+          state.lessons = state.lessons.filter((l) => allowed.has(l.id))
+          state.bookings = state.bookings.filter((b) => allowed.has(b.lid))
+          if (state.queue) state.queue = state.queue.filter((w) => allowed.has(w.lid))
+          if (state.visits) state.visits = []
+        }
         if (!demo && u.role === 'student') {
           const entry = await db.one('select visitor from sessions where token=$1', getToken(req))
           state.visit = await myVisit(db, entry?.visitor, state.now)
@@ -347,6 +355,7 @@ export async function server(pool, demo = false) {
           '登录已过期',
           401,
         )
+      await previewScope(db, u, a)
       const prev = await db.one('select result from audit where uid=$1 and request=$2', u.id, key)
       if (prev) {
         invalid(prev.result.digest === hash(JSON.stringify(a)), '请求编号已被使用')

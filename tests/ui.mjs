@@ -125,7 +125,7 @@ export default async function ui(app, pool) {
           const body = r.request().postDataJSON()
           calls.push(body)
           return r.fulfill({
-            json: { role: 'student', preview: true, guestToken: 'test', studentReady: !!body.previewPhone },
+            json: { role: 'student', preview: true, guestToken: 'test', studentReady: false },
           })
         })
         await p.route('**/api/discover', (r) =>
@@ -139,14 +139,14 @@ export default async function ui(app, pool) {
         await exact(p, '请输入正确的 11 位手机号').waitFor()
         assert.equal(calls.length, 1)
         await field.fill('')
-        await field.pressSequentially('13900000002', { delay: 60 })
-        assert.equal(await field.inputValue(), '13900000002')
+        await field.pressSequentially('13900000009', { delay: 60 })
+        assert.equal(await field.inputValue(), '13900000009')
         await exact(p, '进入进化空间').click()
-        await exact(p, '我的学员账号').click()
-        await exact(p, '切换测试手机号').click()
+        await exact(p, '非测试号码，已进入访客模式').waitFor()
+        await p.locator('.bottom').getByText('手机号登录').click()
         await field.waitFor()
         assert.equal(await field.inputValue(), '')
-        assert.equal(calls[1].previewPhone, '13900000002')
+        assert.equal(calls[1].previewPhone, '13900000009')
         assert.equal(calls[1].phoneCode, undefined)
         await p.close()
       })
