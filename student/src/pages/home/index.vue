@@ -429,12 +429,20 @@ async function withdrawVisit() {
     <view v-if="error && !s" class="button ghost" @click="bind">备用方式 · 输入绑定码</view>
     <template v-if="s">
       <view class="line"
-        ><view class="flex tap" @click="open('切换学员')"
-          ><view class="avatar">{{ who.name.slice(-1) }}</view
-          ><view
-            ><view class="bold">{{ who.name }} ﹀</view
-            ><view class="sub">{{ who.age }} 岁 · {{ who.level }}班</view></view
-          ></view
+        ><view class="flex tap student-profile" @click="open('切换学员')">
+          <view class="avatar">{{ who.name.slice(-1) }}</view>
+          <view class="grow">
+            <view class="flex student-name">
+              <text class="bold">{{ who.name }}</text>
+              <image
+                v-if="s.children.length > 1"
+                class="student-chevron"
+                src="/static/ChevronRight.svg"
+                aria-hidden="true"
+              />
+            </view>
+            <view class="sub">{{ who.age }} 岁 · {{ who.level }}班</view>
+          </view> </view
         ><view class="flex tap" @click="inbox"
           ><view v-if="s.messages.some((x) => !x.seen)" class="alert" /><image
             class="ic"
@@ -860,6 +868,26 @@ async function withdrawVisit() {
 </template>
 
 <style scoped>
+.student-profile {
+  min-width: 0;
+}
+.student-profile .avatar {
+  flex-shrink: 0;
+}
+.student-name {
+  gap: 4px;
+}
+.student-name .bold {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.student-chevron {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  transform: rotate(90deg);
+}
 .login-number {
   margin: 20px 0 14px;
   height: 54px;
