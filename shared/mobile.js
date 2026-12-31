@@ -10,15 +10,16 @@ export const left = (l) => Math.max(0, l.cap - l.n - l.waiting)
 export const pic = (l) => '/static/l' + ['基础', '启蒙', '进阶'].indexOf(l.level) + '.svg'
 export const toast = (title) => uni.showToast({ title, icon: 'none', duration: 2300 })
 export const ask = (title, content) =>
-  new Promise((resolve) =>
+  new Promise((resolve) => {
+    uni.hideToast()
     uni.showModal({
       title,
       content,
       confirmColor: '#007560',
       success: (r) => resolve(r.confirm),
       fail: () => resolve(false),
-    }),
-  )
+    })
+  })
 // Only keep preview state in memory while moving between the two role pages.
 let previewNumber = ''
 export function useMobile(role) {

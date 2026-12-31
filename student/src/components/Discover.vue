@@ -125,7 +125,9 @@ function dial(v) {
       <view class="promo">
         <view class="caps">PINGLIANG · 平凉</view>
         <view class="impact">少儿跑酷<view>初体验</view></view>
-        <view class="start" @click="book()">{{ planName }} <text>↗</text></view>
+        <view class="start" @click="book()"
+          >{{ planName }}<image class="jump-icon" src="/static/ArrowUpRight.svg" aria-hidden="true"
+        /></view>
       </view>
     </view>
     <view class="d-body">
@@ -136,9 +138,13 @@ function dial(v) {
       </view>
       <view v-if="visit" class="receipt" @click="open('我的体验')"
         ><text>{{ visit.stage === '咨询' ? '体验意向已登记' : visit.stage }} · {{ visit.memo }}</text
-        ><text>›</text></view
-      >
-      <view class="d-title"><text>选一张课程卡</text><view @click="open('课程卡')">全部卡种 ›</view></view>
+        ><image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true"
+      /></view>
+      <view class="d-title"
+        ><text>选一张课程卡</text
+        ><view @click="open('课程卡')"
+          >全部卡种<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
+      ></view>
       <view class="passes" v-if="products.length">
         <view
           v-for="(p, i) in products"
@@ -147,7 +153,10 @@ function dial(v) {
           :class="{ sun: i === 1 }"
           @click="open('课程卡', p.id)"
         >
-          <view class="pass-mark"></view><view class="pass-head">{{ p.name }}<text>↗</text></view>
+          <view class="pass-mark"></view
+          ><view class="pass-head"
+            >{{ p.name }}<image class="jump-icon" src="/static/ArrowUpRight.svg" aria-hidden="true"
+          /></view>
           <view class="price"
             >¥<text>{{ p.price / 100 }}</text></view
           >
@@ -171,7 +180,10 @@ function dial(v) {
             info.lessons.length ? '看看其他日期' : '留下想来的时间，等场馆联系你'
           }}</view></view
         >
-        <view class="quiet-link">{{ info.lessons.length ? '全部班次' : '了解安排' }} ›</view>
+        <view class="quiet-link"
+          >{{ info.lessons.length ? '全部班次' : '了解安排'
+          }}<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true"
+        /></view>
       </view>
       <view
         v-for="l in list"
@@ -183,19 +195,31 @@ function dial(v) {
           ><view class="strong">{{ slots(l) }} · {{ l.level }}班</view
           ><view class="muted">{{ l.gym }} · 余 {{ l.available }} 席</view></view
         >
-        <view class="quiet-link">{{ !l.available ? '已满' : l.guest_open ? '预约体验 ›' : '会员课' }}</view>
+        <view class="quiet-link"
+          >{{ !l.available ? '已满' : l.guest_open ? '预约体验' : '会员课'
+          }}<image
+            v-if="l.guest_open && l.available"
+            class="chevron"
+            src="/static/ChevronRight.svg"
+            aria-hidden="true"
+        /></view>
       </view>
-      <view class="d-title"><text>到馆指引</text><view @click="open('到馆指引')">查看详情 ›</view></view>
+      <view class="d-title"
+        ><text>到馆指引</text
+        ><view @click="open('到馆指引')"
+          >查看详情<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
+      ></view>
       <view class="sites">
         <view v-for="v in info.venues" :key="v.id" @click="selectGym(v.id, true)"
-          ><image src="/static/MapPin.svg" />平凉 · {{ v.id }} <text>›</text></view
-        >
+          ><image src="/static/MapPin.svg" />平凉 · {{ v.id }}
+          <image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true"
+        /></view>
       </view>
     </view>
     <view class="bottom">
       <view v-if="preview && !ready && !staff" class="trial" @click="emit('manual')"
-        >手机号登录 <text>→</text></view
-      >
+        >手机号登录<image class="next-icon" src="/static/ArrowRight.svg" aria-hidden="true"
+      /></view>
       <button
         v-else-if="phone && !ready && !staff"
         class="trial instant"
@@ -207,15 +231,17 @@ function dial(v) {
       <view v-else-if="staff" class="entry-link" @click="emit('coach')">教练工作台</view>
       <view v-else class="entry-link" @click="open('我的')">{{ ready ? '我的学员账号' : '登录帮助' }}</view>
       <view :class="(preview || phone) && !ready && !staff ? 'entry-link' : 'trial'" @click="book()"
-        >{{ visit ? planName : hasSlots ? '预约体验课' : '登记体验意向' }} <text>→</text></view
-      >
+        >{{ visit ? planName : hasSlots ? '预约体验课' : '登记体验意向'
+        }}<image class="next-icon" src="/static/ArrowRight.svg" aria-hidden="true"
+      /></view>
     </view>
     <view v-if="pane" class="mask" @click="!waiting && (pane = '')">
       <view class="sheet" @click.stop="">
         <view class="sheet-head"
           ><view class="strong">{{ pane }}</view
-          ><view class="close" @click="!waiting && (pane = '')">×</view></view
-        >
+          ><view class="close" @click="!waiting && (pane = '')" aria-label="关闭"
+            ><image class="ic" src="/static/X.svg" aria-hidden="true" /></view
+        ></view>
         <template v-if="pane === '课程卡'">
           <view
             v-for="v in info.products"
@@ -251,7 +277,8 @@ function dial(v) {
                 >{{ l.level }}班 · {{ l.duration }} 分钟 · 余 {{ l.available }} 席</view
               ></view
             >
-            <view v-if="l.available && l.guest_open" class="quiet-link" @click="book(l)">预约体验 ›</view
+            <view v-if="l.available && l.guest_open" class="quiet-link" @click="book(l)"
+              >预约体验<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
             ><text v-else>{{ l.available ? '会员课' : '已满' }}</text>
           </view>
           <view v-if="!info.lessons.length" class="detail"
@@ -269,7 +296,9 @@ function dial(v) {
                 : '已登记的教练自动进入工作台，其他用户进入学员端。家长用馆内登记的手机号即可查看孩子的课卡。'
             }}
           </view>
-          <view v-if="visit" class="session" @click="open('我的体验')">查看我的体验 ›</view>
+          <view v-if="visit" class="session" @click="open('我的体验')"
+            >查看我的体验<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true"
+          /></view>
           <view v-if="preview" class="trial" @click="emit('manual')">{{
             ready || staff ? '切换测试手机号' : '手机号登录'
           }}</view>
@@ -282,7 +311,9 @@ function dial(v) {
             {{ ready ? '重新匹配微信手机号' : '微信手机号一键登录' }}
           </button>
           <view v-else-if="!staff" class="muted">手机号验证暂不可用，可继续浏览或使用备用码。</view>
-          <view class="backup" @click="emit('bind')">备用方式 · 输入绑定码 ›</view>
+          <view class="backup" @click="emit('bind')"
+            >备用方式 · 输入绑定码<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true"
+          /></view>
         </template>
         <template v-if="pane === '到馆指引' || pane === '到馆体验'">
           <view class="segments"
@@ -302,8 +333,10 @@ function dial(v) {
             ><view class="muted">{{ venue.guide || '周一休馆，其他日期请按课表到馆。' }}</view></view
           >
           <view v-if="venue.phone" class="session" @click="dial(venue)"
-            >{{ venue.phone }} <text class="quiet-link">拨打前台电话 ›</text></view
-          >
+            >{{ venue.phone }}
+            <view class="quiet-link"
+              >拨打前台电话<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
+          ></view>
           <view v-if="venue.address" class="trial" @click="location(venue)">{{
             venue.latitude != null && venue.longitude != null ? '地图导航' : '复制地址'
           }}</view>
@@ -335,7 +368,8 @@ function dial(v) {
           <view class="label">家长联系电话</view>
           <input v-model="mobile" type="number" maxlength="11" placeholder="请输入 11 位手机号" />
           <view class="consent" @click="permit = !permit"
-            ><text :class="{ on: permit }">{{ permit ? '✓' : '' }}</text
+            ><view class="consent-box" :class="{ on: permit }"
+              ><image v-if="permit" class="tick-icon" src="/static/Check.svg" aria-hidden="true" /></view
             >同意场馆使用此号码联系我安排本次体验</view
           >
           <view class="muted">当前为测试环境，请使用虚构号码。</view>

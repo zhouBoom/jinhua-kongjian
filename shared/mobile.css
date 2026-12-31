@@ -47,9 +47,71 @@ textarea {
   font-weight: 750;
   font-size: 16px;
 }
-.brand image {
+.brand {
+  white-space: nowrap;
+  flex-wrap: wrap;
+}
+.brand-name image {
   width: 26px;
   height: 24px;
+}
+.chevron,
+.jump-icon,
+.next-icon,
+.tick-icon,
+.ic,
+.pill,
+.avatar,
+.cover,
+.button.sm {
+  flex-shrink: 0;
+}
+.chevron,
+.tick-icon {
+  width: 16px;
+  height: 16px;
+}
+.next-icon,
+.jump-icon {
+  width: 19px;
+  height: 19px;
+}
+.next-icon {
+  filter: brightness(0) invert(1);
+}
+.jump-icon {
+  filter: brightness(0.54);
+}
+.chip,
+.button.sm {
+  gap: 4px;
+}
+.close {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background: #edf4f1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.close .ic {
+  width: 18px;
+  height: 18px;
+}
+.empty.compact {
+  padding: 14px 0;
+}
+.card,
+.sheet,
+.hero {
+  overflow-wrap: anywhere;
+}
+.sheet {
+  overscroll-behavior: contain;
+}
+.sheet .line.title {
+  margin: 0 0 12px;
 }
 .ic {
   width: 21px;
@@ -108,10 +170,11 @@ textarea {
 }
 .art {
   position: absolute;
-  right: -6px;
-  top: 0;
-  width: 52%;
-  height: 158px;
+  right: 0;
+  top: 2px;
+  width: 49%;
+  height: calc(100% - 82px);
+  pointer-events: none;
 }
 .big {
   font-weight: 800;
@@ -162,15 +225,17 @@ textarea {
   border-radius: 9px;
 }
 .link {
+  gap: 2px;
+  flex-shrink: 0;
   color: #007560;
   font-size: 13px;
 }
 .shortcuts {
   display: flex;
-  justify-content: space-around;
   margin: 18px 0 22px;
 }
 .quick {
+  flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -234,23 +299,26 @@ textarea {
   transform: translateX(-50%);
   width: 100%;
   max-width: 540px;
-  justify-content: space-around;
-  padding: 11px 0 calc(12px + env(safe-area-inset-bottom));
+  gap: 0;
+  padding: 8px 0 calc(8px + env(safe-area-inset-bottom));
   background: white;
   border-top: 1px solid #dfeae5;
   z-index: 8;
 }
 .tabs view {
+  flex: 1;
+  min-height: 44px;
+  justify-content: center;
   display: flex;
   align-items: center;
   flex-direction: column;
   gap: 4px;
   font-size: 11px;
-  color: #6f8380;
+  color: #586f6a;
   min-width: 46px;
 }
 .tabs image {
-  opacity: 0.45;
+  opacity: 0.62;
 }
 .tabs .active {
   color: #007560;
@@ -272,6 +340,9 @@ textarea {
   font-size: 11px;
   padding: 7px 0;
   flex: 1;
+}
+.metric .num {
+  color: #112f34;
 }
 .num {
   font-size: 18px;
@@ -380,6 +451,8 @@ textarea {
   margin: 7px 0;
 }
 .metric {
+  font-size: 13px;
+  color: #516d68;
   text-align: center;
   flex: 1;
 }
@@ -395,6 +468,49 @@ textarea {
   opacity: 0.7;
 }
 
+@media (max-width: 360px) {
+  .brand,
+  .brand .flex {
+    gap: 6px;
+  }
+  .brand .link {
+    font-size: 12px;
+  }
+  .brand-name image {
+    width: 22px;
+    height: 21px;
+  }
+  .card {
+    padding: 13px;
+  }
+  .hero {
+    padding: 15px;
+  }
+  .big {
+    font-size: 28px;
+  }
+  .metric {
+    font-size: 12px;
+  }
+  .period {
+    font-size: 18px;
+  }
+  .button.sm {
+    padding: 8px 10px;
+  }
+  .sheet {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .hero .art {
+    width: 47%;
+  }
+}
+@media (max-width: 390px) {
+  .brand-name .sub {
+    display: none;
+  }
+}
 /* #ifdef H5 */
 uni-page-head {
   display: none !important;

@@ -13,6 +13,7 @@
   "build:mp": "npm run mp -w student && npm run mp -w coach",
   "start": "node scripts/local.mjs",
   "test": "node scripts/local.mjs --test",
+  "test:layout": "npm run build && node scripts/local.mjs --ui --layout",
   "test:ui": "npm run build && node scripts/local.mjs --ui && node scripts/local.mjs --ui --journey",
   "dev": "npm run build && npm start",
   "wechat": "node scripts/wechat.mjs"

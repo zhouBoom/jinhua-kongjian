@@ -47,7 +47,9 @@ try {
     })
     app = await server(pool, true)
     if (test) {
-      if (ui) await (await import('../tests/ui.mjs')).default(app, pool)
+      if (ui && process.argv.includes('--layout'))
+        await (await import('../tests/layout.mjs')).default(app, pool)
+      else if (ui) await (await import('../tests/ui.mjs')).default(app, pool)
       else await (await import('../tests/api.mjs')).default(app, pool)
       await stop()
     } else {

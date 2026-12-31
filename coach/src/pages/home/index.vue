@@ -76,6 +76,7 @@ function swap() {
   })
 }
 function form(t) {
+  uni.hideToast()
   memo.value = ''
   panel.value = t
   ok.value = []
@@ -140,7 +141,7 @@ async function publish(flag) {
 <template>
   <view class="screen">
     <view class="line brand"
-      ><view class="flex"
+      ><view class="flex brand-name"
         ><image src="/static/mark.svg" />进化空间 <text v-if="!unified" class="sub">教练工作台</text></view
       ><view v-if="s || unified" class="flex"
         ><text v-if="preview" class="link" @click="switchNumber">切换号码</text
@@ -166,8 +167,9 @@ async function publish(flag) {
             >场　<text class="big">{{ today.reduce((n, x) => n + x.n, 0) }}</text
             >人次</view
           ><view class="sub">{{ open.length }} 场待结课</view
-          ><view class="button lime" @click="nav(1)">进入点名册 ↗</view></view
-        >
+          ><view class="button lime" @click="nav(1)"
+            >进入点名册<image class="jump-icon" src="/static/ArrowUpRight.svg" aria-hidden="true" /></view
+        ></view>
         <view class="flex"
           ><view v-if="lesson && lesson.state === 'open'" class="button ghost grow" @click="inspect(lesson)"
             ><image class="ic" src="/static/ClipboardCheck.svg" />课前点检</view
@@ -176,8 +178,9 @@ async function publish(flag) {
           ></view
         >
         <view class="heading line"
-          >我的课表<text v-if="s.demo" class="link" @click="swap">切换教练 ›</text></view
-        >
+          >我的课表<view v-if="s.demo" class="link" @click="swap"
+            >切换教练<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
+        ></view>
         <view class="days"
           ><view
             v-for="d in dates"
@@ -206,7 +209,10 @@ async function publish(flag) {
         >
       </template>
       <template v-if="tab === 1">
-        <view class="heading line">课堂点名<view class="link" @click="nav(0)">切换班次 ›</view></view>
+        <view class="heading line"
+          >课堂点名<view class="link" @click="nav(0)"
+            >切换班次<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
+        ></view>
         <template v-if="lesson"
           ><view class="card"
             ><view class="line"
@@ -243,9 +249,8 @@ async function publish(flag) {
             ><view class="heading line"
               >学员名单
               <view v-if="lesson.state === 'open'" class="link" @click="inspect(lesson)"
-                >本班点检 ›</view
-              ></view
-            >
+                >本班点检<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
+            ></view>
             <view class="card"
               ><view v-for="v in roster" :key="v.id" class="item"
                 ><view class="avatar">{{ v.name.slice(-1) }}</view
@@ -263,10 +268,13 @@ async function publish(flag) {
                       v.checked ? '已撤销' : '签到成功',
                     )
                   "
-                  >{{ v.checked ? '✓ 已到' : '签到' }}</view
+                  ><image v-if="v.checked" class="tick-icon" src="/static/Check.svg" aria-hidden="true" />{{
+                    v.checked ? '已到' : '签到'
+                  }}</view
                 >
                 <view v-else-if="v.checked" class="link" @click="edit(v)"
-                  >{{ v.published ? '查看反馈' : '写反馈' }} ›</view
+                  >{{ v.published ? '查看反馈' : '写反馈'
+                  }}<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
                 ><text v-else class="pill amber">未到</text></view
               >
               <view v-if="!roster.length" class="empty">暂无正式预约</view></view
@@ -291,15 +299,19 @@ async function publish(flag) {
                         v.checked ? '已撤销' : '体验签到成功',
                       )
                     "
-                    >{{ v.checked ? '✓ 已到' : '签到' }}</view
+                    ><image v-if="v.checked" class="tick-icon" src="/static/Check.svg" aria-hidden="true" />{{
+                      v.checked ? '已到' : '签到'
+                    }}</view
                   >
                 </view>
               </view>
             </template>
             <view v-if="lesson.state === 'open'"
               ><view v-if="s.demo && date(lesson.starts) === s.today && !ended" class="tip" @click="clock"
-                >本地联调 · 点击调至开课时间签到，下课时间结课 ›</view
-              ><view v-if="ended" class="button" @click="settle">核对并结课 →</view>
+                >本地联调 · 点击调至开课时间签到，下课时间结课</view
+              ><view v-if="ended" class="button" @click="settle"
+                >核对并结课<image class="next-icon" src="/static/ArrowRight.svg" aria-hidden="true"
+              /></view>
               <view v-else class="tip"
                 >{{ started ? '下课后可核对并结课' : '开课后可签到' }} · {{ slots(lesson) }}</view
               ></view
@@ -313,7 +325,9 @@ async function publish(flag) {
           ><view
             ><view class="bold">{{ v.name }} · {{ forId(v.lid).topic }}</view
             ><view class="sub">{{ stamp(forId(v.lid).starts) }} · {{ forId(v.lid).gym }}</view></view
-          ><text class="link">{{ v.published ? '已发布' : v.comment ? '编辑草稿' : '写反馈' }} ›</text></view
+          ><view class="link"
+            >{{ v.published ? '已发布' : v.comment ? '编辑草稿' : '写反馈'
+            }}<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view></view
         ><view v-if="!feedback.length" class="empty">结课后可为实际到课的孩子写反馈</view
         ><view class="button ghost" @click="form('分级')">提交分级建议</view></template
       >
@@ -321,14 +335,16 @@ async function publish(flag) {
         ><view class="heading">交班待办</view>
         <view class="card"
           ><view v-for="t in ['报修', '代班', '出勤更正', '分级']" :key="t" class="item" @click="form(t)"
-            >{{ t }}申请<text>›</text></view
-          ></view
-        >
+            >{{ t }}申请<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
+        ></view>
         <view class="heading">今日待结课</view
+        ><view v-if="!open.length" class="empty compact">今日没有待结课的班次</view
         ><view v-for="x in open" :key="x.id" class="card line"
-          >{{ hm(x.starts) }} · {{ x.level }}班<text class="link" @click="select(x)">看名单 ›</text></view
-        >
+          >{{ hm(x.starts) }} · {{ x.level }}班<view class="link" @click="select(x)"
+            >看名单<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
+        ></view>
         <view class="heading">我提交的事项</view
+        ><view v-if="!s.tickets.length" class="empty compact">暂无提交记录</view
         ><view v-for="t in s.tickets" :key="t.id" class="card"
           >{{ t.kind }} · {{ t.status }}<view>{{ t.memo }}</view
           ><view class="sub">{{ t.reply }}</view></view
@@ -342,8 +358,10 @@ async function publish(flag) {
       <view v-if="panel" class="mask" @click="panel = ''"
         ><view class="sheet" @click.stop
           ><view class="line title"
-            >{{ panel }}<image class="ic tap" src="/static/X.svg" @click="panel = ''"
-          /></view>
+            >{{ panel
+            }}<view class="close tap" aria-label="关闭" @click="panel = ''"
+              ><image class="ic" src="/static/X.svg" aria-hidden="true" /></view
+          ></view>
           <template v-if="panel === '课前点检'"
             ><view class="tip">{{ stamp(lesson.starts) }} · {{ lesson.zone }}，逐项核对馆内清单</view
             ><checkbox-group @change="ok = $event.detail.value"

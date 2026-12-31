@@ -235,6 +235,7 @@ const labels = {
   excused: '已撤销异常',
 }
 function open(x) {
+  uni.hideToast()
   panel.value = x
   memo.value = ''
 }
@@ -384,7 +385,12 @@ async function withdrawVisit() {
       @refresh="refreshGuest()"
       @save="refreshGuest"
     />
-    <view v-if="preview && chooseNumber" class="mask" style="z-index: 80" @click="chooseNumber = false">
+    <view
+      v-if="preview && chooseNumber && (s || (unbound && info))"
+      class="mask"
+      style="z-index: 80"
+      @click="chooseNumber = false"
+    >
       <view class="sheet" @click.stop>
         <view class="line"
           ><view class="title bold">手机号登录</view
@@ -401,7 +407,7 @@ async function withdrawVisit() {
           @confirm="enterNumber"
           @input="inputNumber"
         />
-        <view style="color: #ab3d17; min-height: 22px">{{ numberError }}</view>
+        <view v-if="numberError" class="number-error">{{ numberError }}</view>
         <view class="button" @click="enterNumber">进入进化空间</view>
         <view class="sub" style="margin-top: 12px; text-align: center"
           >系统自动识别身份，新用户进入学员端</view
@@ -409,12 +415,12 @@ async function withdrawVisit() {
       </view>
     </view>
     <view v-if="s" class="line brand"
-      ><view class="flex"><image src="/static/mark.svg" />进化空间</view
+      ><view class="flex brand-name"><image src="/static/mark.svg" />进化空间</view
       ><view v-if="s || unified" class="flex"
         ><text v-if="preview" class="link" @click="switchNumber">切换号码</text>
         <text v-if="unified && coachAccess" class="link" @click="enterCoach">教练工作台</text
         ><text v-if="s && s.demo" class="time" @click="clock">模拟 {{ hm(s.now) }}</text
-        ><image v-if="s" class="tap" src="/static/RefreshCw.svg" @click="reload" /></view
+        ><image v-if="s" class="ic tap" src="/static/RefreshCw.svg" @click="reload" /></view
     ></view>
     <view v-if="!s && !info && !error" class="card">
       <image
@@ -455,9 +461,11 @@ async function withdrawVisit() {
         >
         <view v-for="v in s.queue" :key="v.id"
           ><view v-if="v.until_at" class="tip" @click="detail(lesson(v.lid))"
-            >候补有位，请在 {{ hm(v.until_at) }} 前确认 ›</view
-          ></view
-        >
+            >候补有位，请在 {{ hm(v.until_at) }} 前确认<image
+              class="chevron"
+              src="/static/ChevronRight.svg"
+              aria-hidden="true" /></view
+        ></view>
         <view class="hero"
           ><image class="art" src="/static/jump.svg" mode="aspectFit" /><view
             class="bold"
@@ -479,9 +487,9 @@ async function withdrawVisit() {
                 ? '剩余可预约次数'
                 : '首课起 7 天有效'
           }}</view><view class="button lime" @click="go(cardState ? 4 : 1)"
-            >{{ cardState ? '我的课程卡' : card ? '立即约课' : '看本周体验课' }} ↗</view
-          ></view
-        >
+            >{{ cardState ? '我的课程卡' : card ? '立即约课' : '看本周体验课'
+            }}<image class="jump-icon" src="/static/ArrowUpRight.svg" aria-hidden="true" /></view
+        ></view>
         <view class="shortcuts"
           ><view v-for="(a, i) in shortcuts" :key="a[0]" class="quick" @click="choose(i)"
             ><view class="iconbox"><image class="ic" :src="'/static/' + a[1] + '.svg'" /></view
@@ -490,13 +498,16 @@ async function withdrawVisit() {
         >
         <view class="heading line"
           >{{ active.length ? '下一节课' : '近期可以约'
-          }}<view class="link" @click="go(1)">全部课程 ›</view></view
-        >
+          }}<view class="link" @click="go(1)"
+            >全部课程<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
+        ></view>
       </template>
       <template v-if="tab === 1">
         <view class="heading line"
-          >{{ day.slice(0, 7) }}<text class="link" @click="open('购买课程')">查看卡种 ›</text></view
-        >
+          >{{ day.slice(0, 7)
+          }}<view class="link" @click="open('购买课程')"
+            >查看卡种<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
+        ></view>
         <view class="days"
           ><view
             v-for="d in dates"
@@ -515,15 +526,20 @@ async function withdrawVisit() {
             :class="{ selected: club === g }"
             @click="club = g"
             >{{ g }}</view
-          ><view class="chip" @click="match = !match">{{ match ? '✓ 适合我' : '所有等级' }}</view></view
+          ><view class="chip" @click="match = !match"
+            ><image v-if="match" class="tick-icon" src="/static/Check.svg" aria-hidden="true" />{{
+              match ? '适合我' : '所有等级'
+            }}</view
+          ></view
         >
         <view v-if="move" class="tip line"
           >选择新场次，原预约暂时保留 <text class="link" @click="move = null">退出改约</text></view
         >
       </template>
       <view v-if="tab === 2" class="heading line"
-        >我的预约<text class="link" @click="go(1)">继续约课 ›</text></view
-      >
+        >我的预约<view class="link" @click="go(1)"
+          >继续约课<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
+      ></view>
       <template v-if="tab < 3">
         <view v-for="x in list" :key="x.id" class="card tap" @click="detail(x)">
           <view class="flex"
@@ -567,22 +583,23 @@ async function withdrawVisit() {
           ></view
         >
         <view v-if="!list.length" class="empty"
-          >暂无匹配的课程
-          <view class="link pad" style="justify-content: center" @click="ticket('时段意向')"
-            >登记想上的时段 ›</view
-          ></view
-        >
+          >{{ tab === 2 ? '暂无待上课程' : '暂无匹配的课程' }}
+          <view v-if="tab === 2" class="link pad" style="justify-content: center" @click="go(1)"
+            >去约课<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true"
+          /></view>
+          <view v-else class="link pad" style="justify-content: center" @click="ticket('时段意向')"
+            >登记想上的时段<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
+        ></view>
         <view v-if="tab === 2">
           <view class="tip">提前至少 2 小时取消会退回原次数。临时请假后，成功补位不计异常。</view>
           <view v-if="previous.length" class="heading">历史记录</view>
           <view v-for="v in previous" :key="v.id" class="card"
             ><view class="line"
               >{{ stamp(lesson(v.lid).starts) }} · {{ labels[v.state]
-              }}<text class="link" @click="ticket('申诉', v.id)">申诉 ›</text></view
-            ></view
-          >
-        </view></template
-      >
+              }}<view class="link" @click="ticket('申诉', v.id)"
+                >申诉<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view></view
+          ></view> </view
+      ></template>
       <template v-if="tab === 3"
         ><view class="heading">成长记录</view
         ><view class="card flex"
@@ -611,8 +628,9 @@ async function withdrawVisit() {
       <template v-if="tab === 4">
         <view v-if="unified" class="card">
           <view class="item" @click="showCode"
-            >{{ generating ? '正在生成…' : '我的小程序码' }}<text>›</text></view
-          >
+            >{{ generating ? '正在生成…' : '我的小程序码'
+            }}<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true"
+          /></view>
           <view class="sub">本月推荐赠课 {{ s.rewards.n }} / 4 次 · 周内可用</view>
           <button
             v-if="phone && !coachAccess"
@@ -624,8 +642,9 @@ async function withdrawVisit() {
           </button>
         </view>
         <view class="heading line"
-          >我的课程卡<text class="link" @click="open('购买课程')">购买 / 续费 ›</text></view
-        >
+          >我的课程卡<view class="link" @click="open('购买课程')"
+            >购买 / 续费<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
+        ></view>
         <view v-for="v in s.cards" :key="v.id" class="card"
           ><view class="line bold"
             >{{ product(v.sku).name
@@ -642,8 +661,9 @@ async function withdrawVisit() {
           <view class="line"
             >通用 {{ v.u }} · 周内 {{ v.w }} · 冻结
             {{ s.bookings.filter((x) => x.state === 'booked' && x.cid === v.id).length
-            }}<text class="link" @click="showLedger(v.id)">明细 ›</text></view
-          >
+            }}<view class="link" @click="showLedger(v.id)"
+              >明细<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
+          ></view>
           <picker
             v-if="v.begins > s.today && !v.shifted && v.sku !== 'week'"
             mode="date"
@@ -659,12 +679,12 @@ async function withdrawVisit() {
             :key="t"
             class="item"
             @click="open(t)"
-            >{{ t }}<text>›</text></view
+            >{{ t }}<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
           ><view v-if="pausable" class="item" @click="ticket('病假暂停', null, pausable.id)"
-            >病假暂停<text>›</text></view
-          ><view class="item" @click="ticket('申诉')">出勤申诉<text>›</text></view></view
-        ></template
-      >
+            >病假暂停<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
+          ><view class="item" @click="ticket('申诉')"
+            >出勤申诉<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view></view
+      ></template>
       <view class="tabs"
         ><view v-for="(t, i) in tabs" :key="t" :class="{ active: tab === i }" @click="go(i)"
           ><image class="ic" :src="'/static/' + icons[i] + '.svg'" />{{ t }}</view
@@ -674,8 +694,9 @@ async function withdrawVisit() {
         ><view class="sheet" @click.stop>
           <view class="line title"
             >{{ panel === '提交申请' ? issue : panel
-            }}<image src="/static/X.svg" class="ic tap" @click="panel = ''"
-          /></view>
+            }}<view class="close tap" aria-label="关闭" @click="panel = ''"
+              ><image class="ic" src="/static/X.svg" aria-hidden="true" /></view
+          ></view>
           <template v-if="panel === '我的小程序码'">
             <view class="heading">进化空间 · 少儿跑酷</view>
             <image
@@ -760,9 +781,11 @@ async function withdrawVisit() {
               ></view
             >
             <view v-if="monthly.length && product('season').enabled" class="item" @click="open('续费季卡')"
-              >续费季卡 · ¥1,099 / 3 个月 <text>›</text></view
-            ><view class="item" @click="open('请假规则')">请假与爽约规则 ›</view></template
-          >
+              >续费季卡 · ¥1,099 / 3 个月
+              <image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
+            ><view class="item" @click="open('请假规则')"
+              >请假与爽约规则<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
+          ></template>
           <template v-if="panel === '续费季卡'"
             ><view class="tip"
               >¥1,099，连续三个自然月，较三张成长月卡省 98 元。每月首日开放 6 次通用和 2
@@ -782,7 +805,14 @@ async function withdrawVisit() {
               ><view class="tip">选首课，含当天 7 天有效。第二节需另约。</view
               ><view v-for="x in firsts" :key="x.id" class="item" @click="selected = x.id"
                 >{{ stamp(x.starts) }} · {{ x.gym }}
-                <text class="link">{{ selected === x.id ? '✓ 首课' : '余 ' + left(x) }}</text></view
+                <view class="link"
+                  ><image
+                    v-if="selected === x.id"
+                    class="tick-icon"
+                    src="/static/Check.svg"
+                    aria-hidden="true"
+                  />{{ selected === x.id ? '首课' : '余 ' + left(x) }}</view
+                ></view
               ><view v-if="!firsts.length">暂无可选体验班次</view></template
             >
             <picker
@@ -792,9 +822,10 @@ async function withdrawVisit() {
               :end="dates[6].day"
               @change="beg = $event.detail.value"
               ><view class="item"
-                >生效日期<text>{{ beg }} ›</text></view
-              ></picker
-            >
+                >生效日期<view
+                  >{{ beg
+                  }}<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view></view
+            ></picker>
             <view class="tip">提前 2 小时可正常取消。每人每天最多一节，同时最多待上两节。</view
             ><view v-if="overlap" class="tip"
               >该生效日与现有课程卡重叠，请选择旧卡到期后的日期。最早可提前 6 天办理。</view
@@ -804,7 +835,11 @@ async function withdrawVisit() {
             ><view v-else class="sub">暂不可在线开卡</view></template
           >
           <template v-if="panel === '切换学员'"
-            ><view v-if="!s.demo" class="item" @click="bind">备用绑定码 · 添加孩子 ›</view
+            ><view v-if="!s.demo" class="item" @click="bind"
+              >备用绑定码 · 添加孩子<image
+                class="chevron"
+                src="/static/ChevronRight.svg"
+                aria-hidden="true" /></view
             ><view v-for="x in s.children" :key="x.id" class="item" @click="switchKid(x.id)"
               >{{ x.name }} · {{ x.age }} 岁 {{ x.level }}班
               <text>{{ kid === x.id ? '当前' : '切换' }}</text></view
@@ -853,8 +888,11 @@ async function withdrawVisit() {
               ><view class="tip"
                 >月卡每期一次，审批当日起算，释放期间预约并顺延有效期。审批前请及时请假。</view
               ><picker :range="[1, 2, 3, 4, 5, 6, 7]" @change="duration = Number($event.detail.value) + 1"
-                ><view class="item">暂停天数 {{ duration }} 天 ›</view></picker
-              ></template
+                ><view class="item"
+                  >暂停天数 {{ duration }} 天<image
+                    class="chevron"
+                    src="/static/ChevronRight.svg"
+                    aria-hidden="true" /></view></picker></template
             ><textarea v-model="memo" placeholder="说明具体情况，请勿填写敏感信息" maxlength="200" /><view
               class="button"
               @click="apply"
@@ -887,6 +925,10 @@ async function withdrawVisit() {
   height: 16px;
   flex-shrink: 0;
   transform: rotate(90deg);
+}
+.number-error {
+  color: #ab3d17;
+  margin: -6px 0 8px;
 }
 .login-number {
   margin: 20px 0 14px;
