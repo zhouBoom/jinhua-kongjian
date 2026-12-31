@@ -1,5 +1,11 @@
 <script setup>
-import { computed, ref, reactive, onMounted, onUnmounted } from 'vue'
+import { watch, nextTick, computed, ref, reactive, onMounted, onUnmounted } from 'vue'
+import DateChooser from './DateChooser.vue'
+import TimeChooser from './TimeChooser.vue'
+import ScheduleForm from './ScheduleForm.vue'
+import { plusDays, weekName } from '../server/schedule.mjs'
+const published = ref(null),
+  scheduleError = ref('')
 const showPassword = ref(false),
   connecting = ref(false),
   loginError = ref(''),
@@ -59,6 +65,36 @@ const lessons = computed(() =>
     (l) => date(l.starts) === day.value && (gym.value === '两馆合计' || l.gym === gym.value),
   ),
 )
+const hiddenByGym = computed(
+  () =>
+    s.value.lessons.filter(
+      (x) =>
+        date(x.starts) === day.value &&
+        gym.value !== '两馆合计' &&
+        x.gym !== gym.value &&
+        x.state !== 'stopped',
+    ).length,
+)
+const visibleWeek = computed(() => {
+  const offset = Math.floor((Date.parse(day.value) - Date.parse(s.value.today)) / (7 * 86400000)) * 7
+  const first = plusDays(s.value.today, Math.min(53, Math.max(-89, offset)))
+  return Array.from({ length: 7 }, (_, i) => {
+    const d = plusDays(first, i)
+    return {
+      d,
+      count: s.value.lessons.filter(
+        (x) =>
+          date(x.starts) === d && (gym.value === '两馆合计' || x.gym === gym.value) && x.state !== 'stopped',
+      ).length,
+    }
+  })
+})
+watch([day, gym, tab], () => {
+  if (!s.value) return
+  if (tab.value === 1)
+    sessionStorage.setItem('jh-calendar', JSON.stringify({ day: day.value, gym: gym.value }))
+  else sessionStorage.removeItem('jh-calendar')
+})
 const active = computed(() => lessons.value.filter((x) => x.state !== 'stopped'))
 const sum = (key) => active.value.reduce((n, l) => n + l[key], 0)
 const todo = computed(() => s.value.tickets.filter((x) => x.status === '待处理'))
@@ -134,6 +170,7 @@ async function call(path, data) {
       s.value = null
       token = ''
       sessionStorage.removeItem('jh-admin')
+      sessionStorage.removeItem('jh-calendar')
       clearInterval(timer)
     }
     throw Error(json.error)
@@ -144,8 +181,31 @@ async function load() {
   const i = ++seq,
     data = await call('state')
   if (seq !== i) return
+  if (!s.value) {
+    const saved = token && sessionStorage.getItem('jh-calendar')
+    day.value = data.today
+    tab.value = 0
+    gym.value = '两馆合计'
+    if (saved) {
+      try {
+        const v = JSON.parse(saved)
+        if (
+          /^\d{4}-\d{2}-\d{2}$/.test(v.day) &&
+          Number.isFinite(Date.parse(v.day)) &&
+          v.day >= plusDays(data.today, -89) &&
+          v.day <= plusDays(data.today, 59) &&
+          ['两馆合计', '新馆', '老馆'].includes(v.gym)
+        ) {
+          day.value = v.day
+          gym.value = v.gym
+          tab.value = 1
+        }
+      } catch {
+        sessionStorage.removeItem('jh-calendar')
+      }
+    }
+  }
   s.value = data
-  day.value ||= data.today
 }
 async function start() {
   if (connecting.value) return
@@ -167,6 +227,7 @@ async function start() {
   } catch (e) {
     token = ''
     sessionStorage.removeItem('jh-admin')
+    sessionStorage.removeItem('jh-calendar')
     loginError.value = e.message === 'Failed to fetch' ? '无法连接场馆服务，请检查网络后重试' : e.message
   } finally {
     connecting.value = false
@@ -178,6 +239,7 @@ async function logout() {
   await call('logout')
   clearInterval(timer)
   sessionStorage.removeItem('jh-admin')
+  sessionStorage.removeItem('jh-calendar')
   token = ''
   s.value = null
 }
@@ -186,11 +248,31 @@ async function submit(data) {
   pending.value = true
   seq++
   try {
-    await call('action', data)
+    const result = await call('action', data)
     panel.value = ''
+    if (data.op === 'schedule') {
+      day.value = data.start
+      if (gym.value !== '两馆合计') gym.value = data.gym
+      page(1)
+      published.value = result.id
+      try {
+        await load()
+        await nextTick()
+        document.querySelector('tr.published')?.scrollIntoView({ block: 'nearest' })
+        toast('已发布 ' + data.start + ' ' + data.time + ' ' + data.gym + data.level + '班')
+      } catch {
+        toast('班次已发布，列表刷新失败，请重新加载，勿重复发布')
+      }
+      return
+    }
     await load()
     toast('已保存，三端数据已同步')
   } catch (e) {
+    if (data.op === 'schedule') {
+      scheduleError.value = e.message
+      await load().catch(() => {})
+      return
+    }
     if (data.op === 'stage') await load().catch(() => {})
     toast(e.message)
   } finally {
@@ -208,19 +290,7 @@ function show(t, id = null) {
   panel.value = t
   Object.keys(f).forEach((k) => delete f[k])
   if (t === '新建档案') Object.assign(f, { role: 'student', level: '启蒙', age: 5 })
-  if (t === '新建班次')
-    Object.assign(f, {
-      gym: gym.value === '老馆' ? '老馆' : '新馆',
-      coach: s.value.staff[0]?.id,
-      level: '基础',
-      start: day.value,
-      time: '16:20',
-      cap: 5,
-      duration: 60,
-      memo: '路线记忆',
-      flag: true,
-      guest: false,
-    })
+  scheduleError.value = ''
   if (t === '场馆设置') {
     const v = s.value.venues.find((v) => v.id === id)
     Object.assign(f, {
@@ -447,10 +517,14 @@ const actions = {
       <div class="between">
         <div>
           <h1>{{ menu[tab] }}</h1>
-          <p>{{ s.today }}　/　{{ s.demo ? '本地联调 · 虚构数据' : '平凉两馆' }}　·　每 6 秒刷新</p>
+          <p>
+            {{ [0, 1, 4].includes(tab) ? day : s.today }}　/　{{
+              s.demo ? '本地联调 · 虚构数据' : '平凉两馆'
+            }}　·　每 6 秒刷新
+          </p>
         </div>
         <div v-if="[0, 1, 4].includes(tab)" class="flex filters">
-          <input v-model="day" @change="day = day || s.today" type="date" /><button
+          <DateChooser v-model="day" :today="s.today" /><button
             v-for="g in ['两馆合计', '新馆', '老馆']"
             :key="g"
             :class="gym === g ? '' : 'ghost'"
@@ -545,15 +619,20 @@ const actions = {
           <button v-if="tab === 1 && admin" @click="show('新建班次')">＋ 新建班次</button
           ><button v-else class="plain" @click="page(1)">排课管理 ›</button>
         </div>
-        <div v-if="tab === 1" class="flex dates">
+        <div v-if="tab === 1" class="dates">
           <button
-            v-for="i in 7"
-            :key="i"
-            :class="day === date(Date.parse(s.today) + (i - 1) * 86400000) ? '' : 'ghost'"
-            @click="day = date(Date.parse(s.today) + (i - 1) * 86400000)"
+            v-for="{ d, count } in visibleWeek"
+            :key="d"
+            :class="{ ghost: day !== d }"
+            :aria-pressed="day === d"
+            @click="day = d"
           >
-            {{ date(Date.parse(s.today) + (i - 1) * 86400000).slice(5) }}
+            {{ d === s.today ? '今天' : weekName(d) }} {{ d.slice(5) }}<span>{{ count }} 节</span>
           </button>
+        </div>
+        <div v-if="hiddenByGym" class="filter-tip">
+          {{ gym }}以外还有 {{ hiddenByGym }} 节课
+          <button class="plain" @click="gym = '两馆合计'">查看两馆 →</button>
         </div>
         <table>
           <thead>
@@ -569,8 +648,8 @@ const actions = {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="x in lessons" :key="x.id">
-              <td>{{ span(x) }}</td>
+            <tr v-for="x in lessons" :key="x.id" :class="{ published: x.id === published }">
+              <td>{{ span(x) }}<small v-if="x.id === published">刚刚发布</small></td>
               <td>{{ x.gym }} · {{ x.level }}班</td>
               <td>{{ x.teacher }}</td>
               <td>
@@ -580,12 +659,21 @@ const actions = {
               <td>{{ x.arrived }}</td>
               <td>
                 <span class="pill">{{ state(x) }}</span>
+                <small v-if="tab === 1 && x.state === 'open' && x.starts > s.now">{{
+                  date(x.starts) >= plusDays(s.today, 7)
+                    ? '未到展示日期'
+                    : x.guest_open
+                      ? '开放新客体验'
+                      : '未开放新客体验'
+                }}</small>
               </td>
               <td><button class="plain" @click="show('班次名单', x.id)">查看名单</button></td>
             </tr>
           </tbody>
         </table>
-        <div v-if="!lessons.length" class="empty">所选日期暂无班次</div>
+        <div v-if="!lessons.length" class="empty">
+          {{ weekName(day) === '周一' ? '周一休馆' : day + ' · ' + gym + '暂无班次' }}
+        </div>
       </div>
       <div v-if="tab === 2" class="card">
         <div class="between">
@@ -929,6 +1017,23 @@ const actions = {
               T{{ a.id }} · {{ a.stage }}<button class="ghost" @click="page(6)">体验跟进</button>
             </div>
           </div>
+          <div class="filter-tip" v-if="l.state === 'open' && l.starts > s.now">
+            <b>小程序展示范围</b>
+            <p>
+              {{
+                date(l.starts) >= plusDays(s.today, 7)
+                  ? plusDays(date(l.starts), -6) + ' 起进入一周课表'
+                  : '一周课表已展示'
+              }}。{{ l.guest_open ? '新客有余位时可直接预约。' : '新客可查看，未开放直接预约。' }}
+            </p>
+            <p>
+              {{
+                l.duration === 60
+                  ? '学员默认筛选同等级课程，切换到「所有等级」可查看其他班型。'
+                  : '90 分钟课不支持 60 分钟课卡预约。'
+              }}教练仅看到自己的排课。
+            </p>
+          </div>
           <h2>候补队列 · {{ l.waiting }}</h2>
           <div class="row" v-for="v in s.queue.filter((q) => q.lid === l.id)">
             {{ name(v.kid) }} <b>{{ v.until_at ? '保留至 ' + hm(v.until_at) : '等待补位' }}</b>
@@ -937,40 +1042,16 @@ const actions = {
             停课并退回次数
           </button></template
         >
-        <form v-if="panel === '新建班次'" @submit.prevent="submit({ op: 'schedule', ...f })">
-          <label>上课日期<input type="date" required v-model="f.start" /></label
-          ><label
-            >场馆<select v-model="f.gym">
-              <option>新馆</option>
-              <option>老馆</option>
-            </select></label
-          ><label
-            >教练<select v-model="f.coach">
-              <option v-for="x in s.staff" :value="x.id">{{ x.name }}</option>
-            </select></label
-          ><label
-            >班型<select v-model="f.level">
-              <option>基础</option>
-              <option>启蒙</option>
-              <option>进阶</option>
-            </select></label
-          ><label>课程主题<input v-model.trim="f.memo" required /></label>
-          <div class="flex">
-            <label>开课时间<input v-model="f.time" type="time" /></label
-            ><label
-              >时长<select v-model.number="f.duration">
-                <option>60</option>
-                <option v-if="f.gym === '老馆'">90</option>
-              </select></label
-            ><label>人数<input type="number" min="1" max="8" v-model.number="f.cap" /></label>
-          </div>
-          <label><input type="checkbox" v-model="f.flag" /> 开放周卡体验</label>
-          <label v-if="Number(f.duration) === 60"
-            ><input type="checkbox" v-model="f.guest" /> 允许新客直接预约体验（占用班次名额）</label
-          >
-          <p>同馆转场预留 10 分钟，跨馆预留 30 分钟。</p>
-          <button>检查冲突并发布</button>
-        </form>
+        <ScheduleForm
+          v-if="panel === '新建班次'"
+          :day="day"
+          :state="s"
+          :gym="gym"
+          :busy="pending"
+          :error="scheduleError"
+          @edit="scheduleError = ''"
+          @publish="submit"
+        />
         <template v-if="panel === '学员详情'"
           ><h2>{{ name(selected) }} · P{{ selected }}</h2>
           <div v-for="c in cards(selected)" class="row">
@@ -1085,7 +1166,7 @@ const actions = {
         >
         <template v-if="panel === '模拟时间'"
           ><p>仅本地联调，可将两馆时间向前推进至当日指定时间。</p>
-          <input type="time" v-model="time" /><button @click="submit({ op: 'clock', time })">
+          <TimeChooser v-model="time" /><button @click="submit({ op: 'clock', time })">
             同步三端
           </button></template
         >

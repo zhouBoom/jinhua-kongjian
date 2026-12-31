@@ -155,6 +155,13 @@ export async function phoneFlow({ official, post, admin, student }) {
       (await state(linked.token)).children.map((x) => x.id),
       [testKid.id],
     )
+    const visible = (await state(linked.token)).lessons
+    const publicLesson = visible.find((l) => l.state === 'view' && l.level === '启蒙')
+    assert(publicLesson)
+    assert(!JSON.stringify(visible).includes('不对外展示'))
+    assert(!publicLesson.coach && !publicLesson.zone)
+    assert(!(await state(c.token)).lessons.some((l) => l.id === publicLesson.id))
+    await post(official, 'action', { op: 'book', lid: publicLesson.id, kid: testKid.id }, linked.token, 403)
     for (const other of [phone, '13900000123', '13900000999']) {
       const g = await preview(other)
       assert(g.guestToken && !g.token && !g.studentReady && !g.hasCoach)

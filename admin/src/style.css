@@ -823,3 +823,42 @@ th:last-child {
     padding: 8px 9px;
   }
 }
+.dates {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(85px, 1fr));
+  gap: 6px;
+  overflow: auto;
+}
+.dates button {
+  padding: 9px 4px;
+  white-space: nowrap;
+}
+.dates button span {
+  display: block;
+  font-weight: 400;
+  font-size: 12px;
+  margin-top: 4px;
+}
+tr.published {
+  background: #ecf9ed;
+}
+tr.published small {
+  color: #007762;
+}
+@media (max-width: 450px) {
+  section {
+    padding: 16px;
+  }
+}
+.filter-tip {
+  margin: 12px 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: #edf7f2;
+  font-size: 13px;
+  color: #205946;
+}
+.filter-tip p {
+  margin: 6px 0;
+  line-height: 1.6;
+}

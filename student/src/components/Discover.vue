@@ -32,6 +32,12 @@ const days = computed(() =>
     return { key: date(ms), n: date(ms).slice(-2), w: i ? '日一二三四五六'[new Date(ms).getUTCDay()] : '今' }
   }),
 )
+const monday = computed(() => new Date(day.value).getUTCDay() === 1)
+const nextLesson = computed(() => props.info.lessons.find((l) => date(l.starts) > day.value))
+function showNext() {
+  if (nextLesson.value) day.value = date(nextLesson.value.starts)
+  else open('一周课表')
+}
 const list = computed(() => props.info.lessons.filter((x) => date(x.starts) === day.value))
 const firsts = computed(() =>
   props.info.lessons.filter((x) => x.gym === gym.value && x.available > 0 && x.guest_open),
@@ -173,15 +179,21 @@ function dial(v) {
           >{{ v.w }}<text>{{ v.n }}</text></view
         >
       </view>
-      <view v-if="!list.length" class="vacant" @click="open('一周课表')">
+      <view v-if="!list.length" class="vacant" @click="showNext">
         <view
-          ><view class="strong">{{ info.lessons.length ? '当天暂无可约班次' : '新课表筹备中' }}</view>
+          ><view class="strong">{{
+            monday ? '周一休馆' : day === info.today ? '今天暂无未开课班次' : '当天暂无开放班次'
+          }}</view>
           <view class="muted">{{
-            info.lessons.length ? '看看其他日期' : '留下想来的时间，等场馆联系你'
+            nextLesson
+              ? '下一节 ' + stamp(nextLesson.starts)
+              : info.lessons.length
+                ? '看看其他日期'
+                : '可先登记体验意向'
           }}</view></view
         >
         <view class="quiet-link"
-          >{{ info.lessons.length ? '全部班次' : '了解安排'
+          >{{ nextLesson ? '去看看' : info.lessons.length ? '全部班次' : '了解安排'
           }}<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true"
         /></view>
       </view>
@@ -193,7 +205,9 @@ function dial(v) {
       >
         <view
           ><view class="strong">{{ slots(l) }} · {{ l.level }}班</view
-          ><view class="muted">{{ l.gym }} · 余 {{ l.available }} 席</view></view
+          ><view class="muted"
+            >{{ l.gym }} · 余 {{ l.available }} 席{{ !l.guest_open ? ' · 未开放新客预约' : '' }}</view
+          ></view
         >
         <view class="quiet-link"
           >{{ !l.available ? '已满' : l.guest_open ? '预约体验' : '会员课'

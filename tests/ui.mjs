@@ -201,6 +201,55 @@ export default async function ui(app, pool) {
         assert.equal(await w.locator('.row').filter({ hasText: '重复号码' }).count(), 0)
         await w.close()
       })
+      await check('排课日期与时段、人数联动、发布后定位和刷新保留、场馆筛选', async () => {
+        const w = await open('/', '消息与设置', 1280)
+        await exact(w.locator('aside'), '排课与班次').click()
+        await w.getByText('＋ 新建班次').click()
+        const form = w.locator('section')
+        await form.getByLabel('班型').selectOption('启蒙')
+        const cap = form.getByLabel('班次人数')
+        assert.equal(await cap.inputValue(), '5')
+        const time = form.getByLabel('开课时间')
+        await exact(form, '17:30').click()
+        await form.getByRole('alert').filter({ hasText: '转场' }).waitFor()
+        await time.fill('21:25')
+        await cap.fill('6')
+        const alert = form.getByRole('alert')
+        assert.match(await alert.innerText(), /20:00/)
+        assert.match(await alert.innerText(), /5 人/)
+        assert(await form.locator('.submit').isDisabled())
+        await capture(w, 'errors')
+        await cap.fill('5')
+        await form.locator('.current').click()
+        assert(await form.getByLabel('2027-03-15').isDisabled())
+        await form.getByLabel('下个月').click()
+        await form.getByLabel('2027-04-01').click()
+        await time.fill('1730')
+        assert.equal(await time.inputValue(), '17:30')
+        await exact(form, '+5 分').click()
+        assert.equal(await time.inputValue(), '17:35')
+        await exact(form, '18:40').click()
+        await capture(w, 'schedule')
+        await w.setViewportSize({ width: 375, height: 760 })
+        await w.waitForTimeout(350)
+        assert(
+          await form
+            .locator('.submit')
+            .evaluate((e) => e.getBoundingClientRect().bottom <= window.innerHeight),
+        )
+        await capture(w, 'small')
+        assert(await form.evaluate((e) => e.scrollWidth <= e.clientWidth + 1))
+        await w.setViewportSize({ width: 1280, height: 780 })
+        await exact(form, '检查冲突并发布').click()
+        await w.locator('tr.published').waitFor()
+        await w.reload()
+        await w.locator('main h1').filter({ hasText: '排课与班次' }).waitFor()
+        await w.locator('tbody tr').filter({ hasText: '18:40' }).waitFor()
+        await exact(w.locator('.filters'), '老馆').click()
+        await w.locator('.filter-tip button').click()
+        await w.locator('tbody tr').filter({ hasText: '18:40' }).waitFor()
+        await w.close()
+      })
       await check('点名册跟随教练选中的日期', async () => {
         const p = await open('/coach/', '工作台')
         await p.locator('.day').nth(1).click()
@@ -311,6 +360,42 @@ export default async function ui(app, pool) {
       }
       const confirm = (p) => p.locator('uni-modal .uni-modal__btn_primary').click()
       const cardAt = (p, time) => p.locator('.card').filter({ hasText: time }).first()
+      await check('测试学员看见其他教练公开课，切换筛选后能找回，刷新后只可查看', async () => {
+        const p = await browser.newPage({ viewport: { width: 375, height: 780 } })
+        p.setDefaultTimeout(4500)
+        await p.route('**/api/state*', async (route) => {
+          const response = await route.fetch()
+          const state = await response.json()
+          state.user.preview = true
+          state.lessons.push({
+            id: 999,
+            gym: '新馆',
+            level: '进阶',
+            duration: 60,
+            starts: '2027-03-11T08:20:00Z',
+            topic: '公开课表',
+            teacher: '仅供浏览',
+            cap: 5,
+            n: 0,
+            waiting: 0,
+            state: 'view',
+          })
+          await route.fulfill({ response, json: state })
+        })
+        await p.goto(root + '/student/')
+        await click(p.locator('.tabs'), '约课')
+        await p.locator('.day').nth(1).click()
+        const lesson = cardAt(p, '16:20')
+        await lesson.filter({ hasText: '仅供浏览' }).waitFor()
+        await click(p, '所有等级')
+        await lesson.waitFor({ state: 'hidden' })
+        await click(p, '查看全部')
+        await refresh(p)
+        await lesson.click()
+        await p.locator('.sheet').filter({ hasText: '测试账号只可预约指定测试班次' }).waitFor()
+        assert.equal(await p.locator('.sheet').getByText('确认预约').count(), 0)
+        await p.close()
+      })
       await check('只有一名学员时隐藏下拉箭头，仍可点击姓名管理学员', async () => {
         const p = await browser.newPage({ viewport: { width: 375, height: 780 } })
         p.setDefaultTimeout(4000)

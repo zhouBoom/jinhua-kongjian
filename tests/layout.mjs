@@ -133,7 +133,7 @@ export default async function layout(app) {
       await close(a)
     }
     await a.locator('.day').nth(5).click()
-    await a.locator('.empty .link').click()
+    await a.getByText('登记想上的时段', { exact: true }).click()
     await snap(a, 'preference')
     await close(a)
     const c = await page('coach')

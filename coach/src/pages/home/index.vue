@@ -29,6 +29,12 @@ const current = ref(null),
   observation = ref(''),
   next = ref('')
 const list = computed(() => lessons.value.filter((l) => date(l.starts) === day.value))
+const monday = computed(() => new Date(day.value).getUTCDay() === 1)
+const nextDate = computed(() =>
+  dates.value.find(
+    (d) => d.day > day.value && lessons.value.some((l) => date(l.starts) === d.day && l.state !== 'stopped'),
+  ),
+)
 const today = computed(() =>
   lessons.value.filter((l) => date(l.starts) === s.value.today && l.state !== 'stopped'),
 )
@@ -191,7 +197,15 @@ async function publish(flag) {
             >周{{ d.w }}<text class="num">{{ d.n }}</text></view
           ></view
         >
-        <view v-if="!list.length" class="empty">当天暂无排课</view>
+        <view v-if="s.user.preview" class="tip"
+          >仅显示分配给本账号的测试班次。其他教练的课请在后台查看。</view
+        >
+        <view v-if="!list.length" class="empty"
+          >{{ monday ? '周一休馆' : '当天没有分配给你的班次' }}
+          <view v-if="nextDate" class="link pad" style="justify-content: center" @click="day = nextDate.day"
+            >查看 {{ nextDate.day.slice(5) }} 的排课 →</view
+          ></view
+        >
         <view v-for="x in list" :key="x.id" class="card tap" @click="select(x)"
           ><view class="flex"
             ><image class="cover" :src="pic(x)" /><view class="grow"

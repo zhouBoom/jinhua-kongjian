@@ -127,7 +127,7 @@ export function useMobile(role) {
     if (i !== seq) return
     s.value = data
     kid.value = data.kid || 0
-    day.value ||= data.today
+    if (!day.value || day.value < data.today) day.value = data.today
     error.value = ''
   }
   function quickLogin(event) {

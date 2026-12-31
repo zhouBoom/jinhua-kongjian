@@ -65,9 +65,12 @@ export async function operations(app, pool) {
       guest: true,
     }
     await act(desk, schedule, 403)
+    const result = await act(manager, { ...schedule, level: '启蒙', time: '21:25', cap: 6 }, 409)
+    assert.match(result.error, /20:00/)
+    assert.match(result.error, /5 人/)
     for (const change of [{ start: '2027-03-15' }, { cap: 7 }, { duration: 90 }, { coach: 7 }])
       await act(manager, { ...schedule, ...change }, 409)
-    await act(manager, schedule)
+    const published = await act(manager, schedule)
     for (const change of [{ coach: 3 }, { time: '11:09' }, { time: '11:29', gym: '老馆' }])
       await act(manager, { ...schedule, ...change }, 409)
     await act(manager, { ...schedule, time: '11:30', gym: '老馆' })
@@ -76,6 +79,7 @@ export async function operations(app, pool) {
     assert.equal(two.gym, '老馆')
     assert.equal((await state(teacher)).lessons.length, 2)
     const lid = one.id
+    assert.equal(published.id, lid)
     await act(other, { op: 'inspect', lid }, 403)
     await act(teacher, { op: 'inspect', lid })
     assert.equal((await state(teacher)).lessons[0].checked, true)

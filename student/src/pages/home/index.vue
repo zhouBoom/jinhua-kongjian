@@ -163,6 +163,25 @@ const club = ref('两馆'),
   duration = ref(1),
   issue = ref(''),
   appeal = ref(null)
+watch(
+  () => s.value?.user?.preview,
+  (testing) => {
+    match.value = !testing
+  },
+  { immediate: true },
+)
+const hiddenCount = computed(() =>
+  match.value
+    ? lessons.value.filter(
+        (x) =>
+          date(x.starts) === day.value &&
+          (club.value === '两馆' || club.value === x.gym) &&
+          !fits(x) &&
+          ['open', 'view'].includes(x.state) &&
+          ms(x.starts) > ms(s.value.now),
+      ).length
+    : 0,
+)
 const lesson = (id) => lessons.value.find((x) => x.id === id)
 const active = computed(() =>
   s.value.bookings
@@ -199,6 +218,41 @@ const list = computed(() =>
             (!match.value || fits(x)),
         ),
 )
+const otherClub = computed(
+  () =>
+    club.value !== '两馆' &&
+    lessons.value.some(
+      (l) => date(l.starts) === day.value && l.gym !== club.value && (!match.value || fits(l)),
+    ),
+)
+const nextDate = computed(() =>
+  dates.value.find(
+    (d) =>
+      d.day > day.value &&
+      lessons.value.some(
+        (l) =>
+          date(l.starts) === d.day &&
+          (club.value === '两馆' || l.gym === club.value) &&
+          (match.value ? fits(l) : ['view', 'open'].includes(l.state)),
+      ),
+  ),
+)
+const emptyHint = computed(() =>
+  new Date(day.value).getUTCDay() === 1
+    ? '周一休馆'
+    : otherClub.value
+      ? '所选场馆没有匹配的课程'
+      : hiddenCount.value
+        ? '没有符合当前筛选的课程'
+        : '当天暂无匹配的课程',
+)
+function reason(l) {
+  if (l.state === 'stopped') return '这节课已停课。'
+  if (l.state !== 'open' || ms(l.starts) <= ms(s.value.now)) return '已过开课时间，请选择其他班次。'
+  if (l.level !== who.value.level)
+    return '孩子当前是' + who.value.level + '班，不能直接预约' + l.level + '班。'
+  return '此班次为 ' + l.duration + ' 分钟，当前课卡限约 60 分钟班次。'
+}
 const firsts = computed(() =>
   lessons.value.filter(
     (l) => fits(l) && l.trial && left(l) && dates.value.some((d) => d.day === date(l.starts)),
@@ -532,6 +586,10 @@ async function withdrawVisit() {
             }}</view
           ></view
         >
+        <view v-if="hiddenCount" class="tip line" @click="match = false"
+          >另有 {{ hiddenCount }} 节{{ s.user.preview ? '其他等级或仅供浏览的课' : '其他等级或时长的课'
+          }}<text class="link">查看全部</text></view
+        >
         <view v-if="move" class="tip line"
           >选择新场次，原预约暂时保留 <text class="link" @click="move = null">退出改约</text></view
         >
@@ -583,11 +641,25 @@ async function withdrawVisit() {
           ></view
         >
         <view v-if="!list.length" class="empty"
-          >{{ tab === 2 ? '暂无待上课程' : '暂无匹配的课程' }}
+          >{{ tab === 2 ? '暂无待上课程' : tab === 1 ? emptyHint : '暂无匹配的课程' }}
           <view v-if="tab === 2" class="link pad" style="justify-content: center" @click="go(1)"
             >去约课<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true"
           /></view>
-          <view v-else class="link pad" style="justify-content: center" @click="ticket('时段意向')"
+          <view
+            v-else-if="tab === 1 && otherClub"
+            class="link pad"
+            style="justify-content: center"
+            @click="club = '两馆'"
+            >查看两馆 →</view
+          >
+          <view
+            v-else-if="tab === 1 && nextDate"
+            class="link pad"
+            style="justify-content: center"
+            @click="day = nextDate.day"
+            >查看 {{ nextDate.day.slice(5) }} 的课程 →</view
+          >
+          <view v-if="tab !== 2" class="link pad" style="justify-content: center" @click="ticket('时段意向')"
             >登记想上的时段<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
         ></view>
         <view v-if="tab === 2">
@@ -713,7 +785,7 @@ async function withdrawVisit() {
           <template v-if="panel === '课程详情' && l">
             <view class="card"
               ><view class="bold">{{ l.level }}班 · {{ l.topic }}</view
-              >{{ sub(l) }} · {{ l.zone }}<view class="period">{{ slots(l) }}</view
+              >{{ sub(l) }}{{ l.zone ? ' · ' + l.zone : '' }}<view class="period">{{ slots(l) }}</view
               >{{ date(l.starts) }} · {{ who.name }}</view
             >
             <template v-if="b"
@@ -734,7 +806,10 @@ async function withdrawVisit() {
               ><view v-else class="tip">正在候补，暂不占用次数。收到邀请后 15 分钟内确认。</view
               ><view class="button ghost" @click="submit('leave')">退出候补</view></template
             >
-            <view v-else-if="!fits(l)" class="tip">仅可约未开课、同等级的 60 分钟开放班。</view>
+            <view v-else-if="l.state === 'view'" class="tip"
+              >这是公开课表。测试账号只可预约指定测试班次。</view
+            >
+            <view v-else-if="!fits(l)" class="tip">{{ reason(l) }}</view>
             <template v-else-if="bookingLimit(l)">
               <view class="tip">{{ bookingLimit(l) }}</view>
               <view class="button ghost" @click="go(2)">我的预约</view>

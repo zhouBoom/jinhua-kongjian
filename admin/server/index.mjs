@@ -325,7 +325,35 @@ export async function server(pool, demo = false) {
           await domain(db, demo, u)
         ).state(req.query.kid ? Number(req.query.kid) : undefined)
         if (allowed) {
-          state.lessons = state.lessons.filter((l) => allowed.has(l.id))
+          // Preview students can browse the same public timetable as visitors.
+          // Never pass through private lesson fields or expand the write allowlist.
+          const end = new Date(state.today + 'T00:00:00+08:00').getTime() + 7 * 86400000
+          state.lessons = state.lessons.flatMap((l) => {
+            if (allowed.has(l.id)) return [l]
+            if (
+              u.role !== 'student' ||
+              l.state !== 'open' ||
+              +new Date(l.starts) <= +new Date(state.now) ||
+              +new Date(l.starts) >= end
+            )
+              return []
+            const { id, gym, level, starts, duration } = l
+            return [
+              {
+                id,
+                gym,
+                level,
+                starts,
+                duration,
+                state: 'view',
+                topic: '公开课表',
+                teacher: '仅供浏览',
+                cap: Math.max(0, l.cap - l.n - l.waiting),
+                n: 0,
+                waiting: 0,
+              },
+            ]
+          })
           state.bookings = state.bookings.filter((b) => allowed.has(b.lid))
           if (state.queue) state.queue = state.queue.filter((w) => allowed.has(w.lid))
           if (state.visits) state.visits = []

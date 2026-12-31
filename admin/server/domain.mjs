@@ -1,3 +1,4 @@
+import { classErrors, conflict, startsAt, weekday, zoneFor } from './schedule.mjs'
 import { reward } from './referrals.mjs'
 import { z } from 'zod'
 export const invalid = (condition, msg, code = 409) => {
@@ -591,34 +592,24 @@ export async function domain({ q, one }, demo, user) {
     }
     if (op === 'schedule') {
       let { gym, coach, start, time, duration, level, cap } = a
-      let t = new Date(start + 'T' + time + ':00+08:00'),
-        wd = new Date(start).getUTCDay()
-      invalid(
-        t > now && wd !== 1 && time >= '08:00' && time <= '20:00' && level && gym && cap && duration && memo,
-        '请核对必填项、时间或周一休馆规则',
-      )
-      invalid(
-        gym === '老馆' || (duration === 60 && cap <= (level === '基础' ? 6 : 5)),
-        '新馆 60 分钟，基础最多 6 人，其余最多 5 人',
-      )
+      const errors = classErrors(a, now)
+      invalid(!errors.length, errors.join('。'))
+      const t = new Date(startsAt(a)),
+        wd = weekday(start),
+        zone = zoneFor(level)
       invalid(await one("select id from users where id=$1 and role='coach' and active", coach), '教练不可用')
-      let zone = { 基础: '蓝线区', 启蒙: '软垫区', 进阶: '跳箱区' }[level]
-      for (const l of await q(
+      const nearby = await q(
         `select * from lesson where state<>'stopped' and (coach=$1 or (gym=$2 and zone=$3)) and starts between $4 and $5`,
         coach,
         gym,
         zone,
         new Date(+t - D),
         new Date(+t + D),
-      )) {
-        let buffer = l.gym === gym ? 10 : 30
-        invalid(
-          t - l.starts >= (l.duration + buffer) * min || l.starts - t >= (duration + buffer) * min,
-          '教练或场地冲突，需留 ' + buffer + ' 分钟转场',
-        )
-      }
-      return q(
-        'insert into lesson(gym,coach,starts,duration,level,topic,zone,cap,weekday,trial,guest_open)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)',
+      )
+      const busy = conflict(a, nearby)
+      invalid(!busy, busy)
+      const created = await one(
+        'insert into lesson(gym,coach,starts,duration,level,topic,zone,cap,weekday,trial,guest_open)values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) returning id',
         gym,
         coach,
         t,
@@ -631,6 +622,7 @@ export async function domain({ q, one }, demo, user) {
         !!flag && duration === 60,
         !!a.guest && duration === 60,
       )
+      return created.id
     }
     invalid(false, '未知操作', 400)
   }
