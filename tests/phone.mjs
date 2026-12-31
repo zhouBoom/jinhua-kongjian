@@ -33,13 +33,19 @@ export async function phoneFlow({ official, post, admin, student }) {
     }
     const load = createRequire(import.meta.url)
     const entry = {}
+    const fnEnv = { ...env, TCB_SECRET_ID: 'test-id', TCB_SECRET_KEY: 'test-key' }
+    runtime.createNewInstance = ({ secretId, secretKey }) => {
+      assert.equal(secretId, fnEnv.TCB_SECRET_ID)
+      assert.equal(secretKey, fnEnv.TCB_SECRET_KEY)
+      return runtime
+    }
     const fetch = async (url, { body }) => {
       const data = await post(official, 'phone-reserve', JSON.parse(body))
       return Response.json(data)
     }
     vm.runInNewContext(readFileSync(new URL('../functions/jinhua-login/index.js', import.meta.url), 'utf8'), {
       exports: entry,
-      process: { env },
+      process: { env: fnEnv },
       require: (name) => (name === 'wx-server-sdk' ? runtime : load(name)),
       Buffer,
       fetch,
@@ -56,6 +62,19 @@ export async function phoneFlow({ official, post, admin, student }) {
     }
     const save = (data, who = admin, status) => post(official, 'guardian-access', data, who, status)
     assert((await entry.main({ cloudID: 'unknown', phone })).phoneError)
+    const verifyCode = runtime.openapi.phonenumber.getPhoneNumber
+    for (const [errCode, hint] of [
+      [-501001, '云凭证'],
+      [-604101, '权限'],
+      [40029, 'C40029'],
+    ]) {
+      runtime.openapi.phonenumber.getPhoneNumber = async () => {
+        throw { errCode, errMsg: phone }
+      }
+      const r = await entry.main({ phoneCode: 'invalid', cloudID: 'trusted' })
+      assert(r.phoneError.includes(hint) && !r.phoneError.includes(phone))
+    }
+    runtime.openapi.phonenumber.getPhoneNumber = verifyCode
     const code = await entry.main({ phoneCode: 'verified' })
     assert(!Buffer.from(code.split('.')[0], 'base64url').toString().includes(phone))
     const first = await login({}, { code })
