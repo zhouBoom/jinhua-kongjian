@@ -85,3 +85,7 @@ ALTER TABLE child ADD COLUMN IF NOT EXISTS guardian_tail text;
 ALTER TABLE child ADD COLUMN IF NOT EXISTS guardian_uid int REFERENCES users;
 ALTER TABLE family ADD COLUMN IF NOT EXISTS revoked boolean;
 CREATE INDEX IF NOT EXISTS guardian_lookup ON child(guardian_phone_key) WHERE guardian_phone_key IS NOT NULL;
+
+-- Preserve the offer accepted at purchase when the catalog changes.
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS offer jsonb;
+ALTER TABLE card ADD COLUMN IF NOT EXISTS issued_name text;

@@ -1,4 +1,6 @@
 <script setup>
+import ProductForm from './ProductForm.vue'
+const catalogError = ref('')
 import { watch, nextTick, computed, ref, reactive, onMounted, onUnmounted } from 'vue'
 import DateChooser from './DateChooser.vue'
 import TimeChooser from './TimeChooser.vue'
@@ -126,8 +128,16 @@ const cards = (k) => s.value.cards.filter((x) => x.kid === k)
 const l = computed(() => s.value.lessons.find((x) => x.id === selected.value))
 const roster = computed(() => s.value.bookings.filter((x) => x.lid === selected.value))
 const ticket = computed(() => s.value.tickets.find((x) => x.id === selected.value))
-const revenue = computed(() => calc.小卡 * 299 + calc.大卡 * 399),
-  seats = computed(() => calc.小卡 * 5 + calc.大卡 * 8)
+const projected = (field) =>
+  s.value.products.reduce((sum, p) => {
+    const n = p.id === 'light' ? calc.小卡 : p.id === 'plus' ? calc.大卡 : 0
+    return sum + n * (field === 'price' ? p.price / 100 : p.u + p.w)
+  }, 0)
+const revenue = computed(() => projected('price')),
+  seats = computed(() => projected('lessons'))
+const issuedName = (card) => card?.issued_name || sku(card?.sku)
+const totalFor = (status) =>
+  money(s.value.orders.filter((o) => o.status === status).reduce((n, o) => n + o.cents, 0) / 100)
 const label = (x) =>
   ({
     booked: '已预约',
@@ -292,6 +302,11 @@ async function submit(data) {
       await load().catch(() => {})
       return
     }
+    if (data.op === 'catalog') {
+      catalogError.value = e.message
+      await load().catch(() => {})
+      return
+    }
     if (data.op === 'stage') await load().catch(() => {})
     toast(e.message)
   } finally {
@@ -310,6 +325,7 @@ function show(t, id = null) {
   Object.keys(f).forEach((k) => delete f[k])
   if (t === '新建档案') Object.assign(f, { role: 'student', level: '启蒙', age: 5 })
   scheduleError.value = ''
+  catalogError.value = ''
   if (t === '场馆设置') {
     const v = s.value.venues.find((v) => v.id === id)
     Object.assign(f, {
@@ -453,6 +469,7 @@ const actions = {
   lead: '登记线索',
   schedule: '发布班次',
   sale: '商品上下架',
+  catalog: '保存卡种',
   stage: '更新跟进',
   venue: '编辑场馆',
   read: '已读消息',
@@ -734,7 +751,7 @@ const actions = {
             </td>
             <td>P{{ String(x.id).padStart(2, '0') }}</td>
             <td>{{ x.level }}班</td>
-            <td>{{ sku(cards(x.id).at(-1)?.sku) }}</td>
+            <td>{{ issuedName(cards(x.id).at(-1)) }}</td>
             <td>{{ cards(x.id).at(-1)?.u ?? 0 }} / {{ cards(x.id).at(-1)?.w ?? 0 }}</td>
             <td><button class="plain" @click="show('学员详情', x.id)">查看档案</button></td>
           </tr>
@@ -742,7 +759,10 @@ const actions = {
       </div>
       <template v-if="tab === 3"
         ><div class="card">
-          <h2>课程商品</h2>
+          <div class="between">
+            <h2>课程商品</h2>
+            <button v-if="admin" @click="show('新增卡种')">＋ 新增卡种</button>
+          </div>
           <table>
             <tr>
               <th>产品</th>
@@ -754,20 +774,31 @@ const actions = {
               <th>操作</th>
             </tr>
             <tr v-for="x in s.products" :key="x.id">
-              <td>{{ x.name }}</td>
+              <td>
+                {{ x.name
+                }}<small
+                  >{{ x.enabled ? '在售' : '已停售' }} ·
+                  {{ x.id === 'season' ? '月卡续费' : x.id === 'week' ? '新人首购' : '普通卡' }}</small
+                >
+              </td>
               <td>{{ money(x.price / 100) }}</td>
               <td>{{ x.u }}</td>
               <td>{{ x.w }}</td>
               <td>{{ x.days ? x.days + ' 天' : '3 个自然月' }}</td>
               <td>¥{{ (x.price / 100 / (x.u + x.w)).toFixed(2) }}</td>
               <td>
-                <button class="plain" @click="submit({ op: 'sale', sku: x.id, flag: !x.enabled })">
+                <button v-if="admin" class="plain" @click="show('编辑卡种', x.id)">编辑</button>
+                <button
+                  v-if="admin"
+                  class="plain"
+                  @click="submit({ op: 'sale', sku: x.id, flag: !x.enabled })"
+                >
                   {{ x.enabled ? '暂停销售' : '恢复销售' }}
                 </button>
               </td>
             </tr>
           </table>
-          <p>季卡只登记意向。停售不影响已购权益。</p>
+          <p>改价和停售仅影响新订单。模拟购卡自动绑定学员，订单单独统计，不计入实收。</p>
         </div>
         <div class="card">
           <h2>约课规则</h2>
@@ -788,14 +819,8 @@ const actions = {
       <template v-if="tab === 5">
         <div class="metrics">
           <div class="card">
-            已付订单合计<strong>{{
-              money(
-                s.orders
-                  .filter((x) => ['模拟已付', '已付'].includes(x.status))
-                  .reduce((n, o) => n + o.cents, 0) / 100,
-              )
-            }}</strong
-            ><small>最近 500 单 · 含模拟</small>
+            实收合计<strong>{{ totalFor('已付') }}</strong>
+            <small>最近 500 单 · 模拟订单 {{ totalFor('模拟已付') }}，未收款</small>
           </div>
           <div class="card">
             到课核销<strong>{{ s.bookings.filter((x) => x.state === 'attended').length }}</strong
@@ -835,7 +860,7 @@ const actions = {
               <td>#{{ o.id }}</td>
               <td>{{ o.gym }}</td>
               <td>{{ name(o.kid) }}</td>
-              <td>{{ sku(o.sku) }}</td>
+              <td>{{ o.offer?.name || sku(o.sku) }}</td>
               <td>{{ money(o.cents / 100) }}</td>
               <td>{{ stamp(o.created) }}</td>
               <td>{{ o.status }}</td>
@@ -846,7 +871,7 @@ const actions = {
           <h2>新馆月度测算</h2>
           <div class="flex filters">
             <label v-for="(v, k) in calc" :key="k"
-              >{{ k === '小卡' ? '轻享月卡数' : k === '大卡' ? '成长月卡数' : k
+              >{{ k === '小卡' ? sku('light') + '数' : k === '大卡' ? sku('plus') + '数' : k
               }}<input type="number" min="0" v-model.number="calc[k]"
             /></label>
           </div>
@@ -986,6 +1011,13 @@ const actions = {
           <h1>{{ panel }}</h1>
           <button class="ghost" @click="panel = ''">关闭</button>
         </div>
+        <ProductForm
+          v-if="panel === '编辑卡种' || panel === '新增卡种'"
+          :product="s.products.find((x) => x.id === selected)"
+          :error="catalogError"
+          :pending="pending"
+          @save="submit"
+        />
         <form v-if="panel === '设置教练手机号'" @submit.prevent="staffAccess(selected)">
           <h2 v-if="selected">{{ coach(selected) }}</h2>
           <label v-else>教练姓名<input v-model.trim="f.name" required maxlength="24" /></label>
@@ -1100,7 +1132,7 @@ const actions = {
         <template v-if="panel === '学员详情'"
           ><h2>{{ name(selected) }} · P{{ selected }}</h2>
           <div v-for="c in cards(selected)" class="row">
-            {{ sku(c.sku) }} 至 {{ c.ends }}<b>通用 {{ c.u }} · 周内 {{ c.w }}</b>
+            {{ issuedName(c) }} 至 {{ c.ends }}<b>通用 {{ c.u }} · 周内 {{ c.w }}</b>
           </div>
           <template v-if="admin">
             <h2>监护人登录</h2>

@@ -202,6 +202,13 @@ export async function server(pool, demo = false) {
     await pool.query('delete from sessions where token=$1', [getToken(req)])
     return { ok: true }
   })
+  // Never infer permission to simulate payments from a client flag.
+  const mockPurchase = (u) =>
+    !demo &&
+    u.role === 'student' &&
+    previewEnabled() &&
+    !!process.env.WX_APPID &&
+    process.env.JH_MOCK_PURCHASE_APPID === process.env.WX_APPID
   const auth = async (req) => {
     const {
       rows: [user],
@@ -329,7 +336,7 @@ export async function server(pool, demo = false) {
       async (db) => {
         await assertPreviewSession(db, u, getToken(req))
         const state = await (
-          await domain(db, demo, u)
+          await domain(db, demo, u, mockPurchase(u))
         ).state(req.query.kid ? Number(req.query.kid) : undefined)
         if (!demo && u.role === 'student') {
           const entry = await db.one('select visitor from sessions where token=$1', getToken(req))
@@ -362,10 +369,10 @@ export async function server(pool, demo = false) {
         invalid(prev.result.digest === hash(JSON.stringify(a)), '请求编号已被使用')
         return prev.result
       }
-      const service = await domain(db, demo, u)
+      const service = await domain(db, demo, u, mockPurchase(u))
       await service.tick()
       const value = await service.act(a)
-      if (a.op === 'clock') await (await domain(db, demo, u)).tick()
+      if (a.op === 'clock') await (await domain(db, demo, u, mockPurchase(u))).tick()
       const result = {
         ok: true,
         id: typeof value === 'number' ? value : null,
@@ -378,7 +385,15 @@ export async function server(pool, demo = false) {
         a.op,
         key,
         service.now,
-        { kid, lid, bid, tid, cid, sku },
+        {
+          kid,
+          lid,
+          bid,
+          tid,
+          cid,
+          sku,
+          ...(a.op === 'catalog' ? { before: a.previous, after: a.offer } : {}),
+        },
         result,
       )
       return result

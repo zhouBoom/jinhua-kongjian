@@ -148,6 +148,45 @@ export async function phoneFlow({ official, post, admin, student }) {
       (await state(linked.token)).children.map((x) => x.id),
       [testKid.id],
     )
+    const checkout = async (body, status, token = linked.token) =>
+      post(official, 'action', body, token, status)
+    const catalog = async (body, status) =>
+      post(official, 'action', { op: 'catalog', ...body }, admin, status)
+    const offer = { name: '课卡试验', u: 4, w: 1, days: 21, price: 12550, enabled: true }
+    await checkout({ op: 'catalog', offer }, 403)
+    await catalog({ offer: { ...offer, u: 0, w: 0 } }, 409)
+    await catalog({ offer })
+    await catalog({ offer }, 409)
+    const read = () => state(linked.token)
+    const base = await read()
+    const sku = base.products.find((x) => x.name === offer.name).id
+    const buy = { op: 'buy', kid: testKid.id, sku, start: base.today, offer }
+    env.JH_MOCK_PURCHASE_APPID = 'another-app'
+    await checkout(buy, 409)
+    env.JH_MOCK_PURCHASE_APPID = env.WX_APPID
+    assert.equal((await read()).mockPurchase, true)
+    await checkout({ ...buy, kid: id }, 403)
+    await checkout({ ...buy, offer: { ...offer, price: 1 } }, 409)
+    await checkout(buy)
+    await checkout(buy, 409)
+    const changed = { ...offer, name: '改价后', price: 23500, days: 60, w: 6 }
+    await catalog({ sku, previous: offer, offer: changed })
+    await catalog({ sku, previous: offer, offer }, 409)
+    const result = await read()
+    assert.equal(result.cards.length, 1)
+    assert.equal(result.cards[0].issued_name, offer.name)
+    assert.equal(result.cards[0].w, 1)
+    assert.equal(Date.parse(result.cards[0].ends) - Date.parse(result.cards[0].begins), 20 * 86400000)
+    assert.equal(result.orders.length, 1)
+    assert.equal(result.orders[0].cents, offer.price)
+    assert.equal(result.orders[0].status, '模拟已付')
+    const nextStart = new Date(Date.parse(base.today) + 21 * 86400000).toISOString().slice(0, 10)
+    await checkout({ ...buy, start: nextStart }, 409)
+    await checkout({ ...buy, start: nextStart, offer: changed })
+    await post(official, 'action', { op: 'sale', flag: false, sku }, admin)
+    await checkout({ ...buy, offer: changed }, 409)
+    await post(official, 'action', { op: 'sale', flag: true, sku: 'gift' }, admin, 409)
+    console.log('✓ 卡种增改、重复与越权拦截、换 AppID 禁用、云端模拟购卡、历史快照、续费与停售')
     const guest = await preview('13900000999')
     assert(guest.guestToken && !guest.token && !guest.studentReady && !guest.hasCoach)
     await state(guest.guestToken, 401)
@@ -221,6 +260,7 @@ export async function phoneFlow({ official, post, admin, student }) {
     console.log('✓ 后台登记即登录、同号多孩、双身份、跨户隔离、发布后访客学员教练同步、换号撤权、到期关闭')
   } finally {
     for (const key of [
+      'JH_MOCK_PURCHASE_APPID',
       'JH_PREVIEW_MODE',
       'JH_PREVIEW_UNTIL',
       'JH_LOGIN_KEY',

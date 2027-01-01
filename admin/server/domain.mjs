@@ -11,9 +11,22 @@ const min = 60000,
 const clock = (t) => new Date(+new Date(t) + 28800000).toISOString().slice(5, 16).replace('T', ' ')
 const id = z.number().int().positive(),
   str = z.string().trim().min(1).max(300)
+const terms = z
+  .object({
+    name: z.string().trim().min(1).max(24),
+    price: z.number().int().min(1).max(99999999),
+    u: z.number().int().min(0).max(999),
+    w: z.number().int().min(0).max(999),
+    days: z.number().int().min(0).max(3660),
+    enabled: z.boolean(),
+  })
+  .strict()
+const matches = (p, t) => t && Object.keys(terms.shape).every((key) => t[key] === p[key])
 export const payload = z
   .object({
     op: str,
+    offer: terms.optional(),
+    previous: terms.optional(),
     kid: id.optional(),
     lid: id.optional(),
     bid: id.optional(),
@@ -62,7 +75,8 @@ export async function transaction(pool, work, write = true) {
   }
 }
 
-export async function domain({ q, one }, demo, user) {
+export async function domain({ q, one }, demo, user, mockPurchase = false) {
+  const simulated = demo || mockPurchase
   const now = demo ? (await one('select clock from runtime where id=1')).clock : new Date()
   const today = day(now),
     uid = user?.id,
@@ -112,6 +126,23 @@ export async function domain({ q, one }, demo, user) {
     }
   }
   async function tick() {
+    // Catch up when a scaled-to-zero service wakes after a release date.
+    for (const batch of await q(
+      `select c.id,c.kid,o.offer,c.begins from card c join orders o on o.id=c.oid
+      where c.sku='season' and o.offer ? 'releases' and c.begins<=$1 and c.ends>=$1`,
+      today,
+    )) {
+      for (const [i, at] of batch.offer.releases.entries()) {
+        if (at > today) continue
+        const op = '季卡第' + (i + 2) + '期'
+        if (await one('select 1 from ledger where cid=$1 and op=$2', batch.id, op)) continue
+        const u = batch.offer.u / 3,
+          w = batch.offer.w / 3
+        await q('update card set u=u+$1,w=w+$2 where id=$3', u, w, batch.id)
+        await q('insert into ledger(cid,op,du,dw,created) values($1,$2,$3,$4,$5)', batch.id, op, u, w, now)
+        await notice(batch.kid, op + '已到账')
+      }
+    }
     let expired = await q(
       `delete from queue x using lesson l where x.lid=l.id and (x.until_at<=$1 or l.starts<=$1) returning x.*`,
       now,
@@ -263,7 +294,7 @@ export async function domain({ q, one }, demo, user) {
       if (op === 'read') return q('update message set seen=true where kid=$1', k)
       if (op === 'shift') {
         const c = await one(
-          `select c.*,o.created from card c join orders o on c.oid=o.id where c.id=$1 and c.kid=$2 and not shifted and c.sku in ('light','plus') and c.begins>$3::date`,
+          `select c.*,o.created from card c join orders o on c.oid=o.id where c.id=$1 and c.kid=$2 and not shifted and c.sku not in ('week','gift','season') and c.begins>$3::date`,
           cid,
           k,
           today,
@@ -271,56 +302,95 @@ export async function domain({ q, one }, demo, user) {
         invalid(c && a.start >= today && a.start <= add(c.created, 6), '生效日不可修改')
         invalid(
           !(await one(
-            "select 1 from booking where cid=$1 and state='booked' and day not between $2::date and $2::date+29",
+            "select 1 from card where kid=$1 and id<>$2 and sku<>'gift' and begins <= $3::date+($4::date-$5::date) and ends >= $3::date",
+            k,
+            cid,
+            a.start,
+            c.ends,
+            c.begins,
+          )),
+          '与其他课程卡有效期重叠',
+        )
+        invalid(
+          !(await one(
+            "select 1 from booking b join card c on c.id=b.cid where b.cid=$1 and b.state='booked' and b.day not between $2::date and $2::date+(c.ends-c.begins)",
             cid,
             a.start,
           )),
           '请先调整受影响的预约',
         )
-        return q('update card set begins=$1,ends=$1::date+29,shifted=true where id=$2', a.start, cid)
+        return q(
+          'update card set begins=$1,ends=$1::date+(ends-begins),shifted=true where id=$2',
+          a.start,
+          cid,
+        )
       }
       if (op === 'buy') {
-        let p = await one('select * from product where id=$1 and enabled', sku)
-        invalid(p, '该产品已停售')
-        if (sku === 'season') {
+        invalid(simulated, '当前环境未开启模拟购卡')
+        const p = await one("select * from product where id=$1 and enabled and id<>'gift'", sku)
+        invalid(p, '该卡已停售，请重新选择')
+        if (!demo || a.offer) invalid(matches(p, a.offer), '卡种或售价已变更，请重新查看后购买')
+        const season = sku === 'season'
+        if (season)
           invalid(
-            await one("select id from card where kid=$1 and sku in('plus','light')", k),
-            '仅月卡老会员可登记',
+            await one("select 1 from card where kid=$1 and sku in ('plus','light')", k),
+            '季卡仅限月卡老会员续费',
           )
-          return act({ op: 'ticket', kind: '季卡意向', memo: '续费季卡意向，不收费', kid: k })
-        }
-        invalid(demo, '线上支付尚未开通')
-        const l = sku === 'week' ? await lesson(lid) : null,
-          begins = l ? day(l.starts) : a.start
-        invalid(begins >= today && begins <= add(today, 6), '请在七天内选择生效日期')
-        invalid(
-          !(await one(
-            "select id from card where kid=$1 and sku<>'gift' and ($2='week' or ends>=$3::date)",
-            k,
-            sku,
-            begins,
-          )),
-          '已有付费记录或卡有效期重叠',
+        const l = sku === 'week' && lid ? await lesson(lid) : null
+        if (l) invalid(l.trial && l.duration === 60, '请选择开放周卡体验的班次')
+        const begins = l ? day(l.starts) : a.start
+        const last = await one(
+          "select ends from card where kid=$1 and sku<>'gift' order by ends desc limit 1",
+          k,
         )
-        let o = await one(
-          "insert into orders(kid,sku,gym,cents,created,status) values($1,$2,'新馆',$3,$4,'模拟已付') returning id",
+        invalid(!(sku === 'week' && last), '新人周卡仅限首购')
+        invalid(!last || begins > last.ends, '该生效日与原卡重叠，请选择原卡到期次日')
+        invalid(
+          begins && begins >= today && (begins <= add(today, 6) || (last && begins === add(last.ends, 1))),
+          '请选择七天内或原卡到期次日生效',
+        )
+        let ends = add(begins, p.days - 1)
+        const snapshot = terms.parse({
+          name: p.name,
+          u: p.u,
+          w: p.w,
+          days: p.days,
+          price: p.price,
+          enabled: p.enabled,
+        })
+        if (season) {
+          const schedule = await one(
+            `select ($1::date+interval '1 month')::date as second,
+            ($1::date+interval '2 month')::date as third,($1::date+interval '3 month')::date-1 as last`,
+            begins,
+          )
+          snapshot.releases = [schedule.second, schedule.third]
+          ends = schedule.last
+        }
+        const o = await one(
+          "insert into orders(kid,sku,gym,cents,created,status,offer) values($1,$2,$3,$4,$5,'模拟已付',$6) returning id",
           k,
           sku,
+          l?.gym || '新馆',
           p.price,
           now,
+          snapshot,
         )
-        let c = await one(
-          'insert into card(kid,sku,oid,begins,ends,u,w) values($1,$2,$3,$4,$5,$6,$7) returning id',
+        const u = season ? p.u / 3 : p.u,
+          w = season ? p.w / 3 : p.w
+        const c = await one(
+          'insert into card(kid,sku,oid,begins,ends,u,w,issued_name) values($1,$2,$3,$4,$5,$6,$7,$8) returning id',
           k,
           sku,
           o.id,
           begins,
-          add(begins, p.days - 1),
-          p.u,
-          p.w,
+          ends,
+          u,
+          w,
+          p.name,
         )
-        await q("insert into ledger(cid,op,du,dw,created) values($1,'开卡',$2,$3,$4)", c.id, p.u, p.w, now)
-        await notice(k, p.name + ' 已模拟开卡')
+        await q("insert into ledger(cid,op,du,dw,created) values($1,'开卡',$2,$3,$4)", c.id, u, w, now)
+        await notice(k, p.name + ' 模拟购买成功，未扣款。有效期 ' + begins + ' 至 ' + ends)
         if (l) await book(k, l)
         return c.id
       }
@@ -337,13 +407,21 @@ export async function domain({ q, one }, demo, user) {
           const d = day(target.starts)
           invalid(
             !(await one(
-              "select 1 from booking where cid=$1 and state='booked' and day not between $2::date and $2::date+6",
+              "select 1 from booking b join card c on c.id=b.cid where b.cid=$1 and b.state='booked' and b.day not between $2::date and $2::date+(c.ends-c.begins)",
               b.cid,
               d,
             )),
             '另一节课超出新有效期',
           )
-          await q('update card set begins=$1,ends=$1::date+6 where id=$2', d, b.cid)
+          invalid(
+            !(await one(
+              "select 1 from card a join card b on a.kid=b.kid where a.id=$1 and b.id<>a.id and b.sku<>'gift' and b.begins<=$2::date+(a.ends-a.begins) and b.ends>=$2::date",
+              b.cid,
+              d,
+            )),
+            '改约后会与下一张课程卡重叠',
+          )
+          await q('update card set begins=$1,ends=$1::date+(ends-begins) where id=$2', d, b.cid)
         }
         return book(k, target)
       }
@@ -375,7 +453,7 @@ export async function domain({ q, one }, demo, user) {
                 card.begins <= today &&
                 card.ends >= today &&
                 !card.pause_start &&
-                ['plus', 'light'].includes(card.sku),
+                !['week', 'gift', 'season'].includes(card.sku),
               '本期无法暂停，请联系前台',
             )
         }
@@ -539,8 +617,52 @@ export async function domain({ q, one }, demo, user) {
       if (t.kid) await notice(t.kid, t.kind + ' ' + result + ' · ' + memo)
       return
     }
-    if (op === 'sale')
+    if (op === 'catalog') {
+      const p = terms.parse(a.offer)
+      invalid(p.u + p.w > 0, '请设置至少一次课')
+      invalid(sku !== 'week' || p.u > 0, '新人周卡需包含通用课次')
+      invalid(
+        sku === 'season' ? p.days === 0 && p.u % 3 === 0 && p.w % 3 === 0 : p.days > 0,
+        '有效期须大于零，续费季卡按三期均分课次',
+      )
+      invalid(
+        !(await one('select id from product where name=$1 and id<>$2', p.name, sku || '')),
+        '卡种名称已存在',
+      )
+      if (!sku) {
+        const id = 'custom_' + crypto.randomUUID()
+        await q(
+          'insert into product(id,name,price,u,w,days,enabled) values($1,$2,$3,$4,$5,$6,$7)',
+          id,
+          p.name,
+          p.price,
+          p.u,
+          p.w,
+          p.days,
+          p.enabled,
+        )
+      } else {
+        const before = await one("select * from product where id=$1 and id<>'gift'", sku)
+        invalid(before && matches(before, a.previous), '卡种已被更新，请关闭后刷新再编辑')
+        await q('update card set issued_name=$1 where sku=$2 and issued_name is null', before.name, sku)
+        await q('update orders set offer=$1 where sku=$2 and offer is null', before, sku)
+        await q(
+          'update product set name=$1,price=$2,u=$3,w=$4,days=$5,enabled=$6 where id=$7',
+          p.name,
+          p.price,
+          p.u,
+          p.w,
+          p.days,
+          p.enabled,
+          sku,
+        )
+      }
+      return
+    }
+    if (op === 'sale') {
+      invalid(sku !== 'gift' && (await one('select id from product where id=$1', sku)), '卡种不存在')
       return q('update product set enabled=$1 where id=$2', z.boolean().parse(flag), str.parse(sku))
+    }
     if (op === 'venue')
       return q(
         'update venue set address=$1,phone=$2,guide=$3,latitude=$5,longitude=$6 where id=$4',
@@ -702,6 +824,7 @@ export async function domain({ q, one }, demo, user) {
     )
     s.products = await q("select * from product where id<>'gift' order by price")
     if (student) {
+      s.mockPurchase = simulated
       s.rewards = await one(
         "select count(*)::int n from referral r join referral_code c using(code) where c.uid=$1 and to_char(r.rewarded,'YYYY-MM')=left($2,7)",
         uid,

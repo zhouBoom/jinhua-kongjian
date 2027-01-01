@@ -196,12 +196,29 @@ export default async function run(app, pool) {
   }
   await (await import('./wechat.mjs')).testWechat(app, pool)
   await (await import('./operations.mjs')).operations(app, pool)
+  const oldCard = (await a('?kid=7')).cards.find((x) => x.sku === 'plus')
+  const start = new Date(Date.parse(oldCard.ends) + 86400000).toISOString().slice(0, 10)
+  const seasonOrder = { op: 'buy', kid: 7, sku: 'season', start }
+  const retry = randomUUID()
+  const first = await a(seasonOrder, 200, retry)
+  assert.equal((await a(seasonOrder, 200, retry)).id, first.id)
+  const readSeason = async () => (await a('?kid=7')).cards.find((x) => x.id === first.id)
+  assert.equal((await readSeason()).u, 6)
+  const dates = (await a('?kid=7')).orders.find((x) => x.sku === 'season').offer.releases
+  for (const [i, at] of dates.entries()) {
+    await pool.query('update runtime set clock=$1 where id=1', [at + 'T12:00:00+08:00'])
+    for (let n = 0; n < 2; n++) await w({ op: 'sale', sku: 'season', flag: true })
+    const card = await readSeason()
+    assert.equal(card.u, 6 * (2 + i))
+    assert.equal(card.w, 2 * (2 + i))
+  }
+  console.log('✓ 季卡接续原卡、重复请求只开一次、跨月补发不重复、未用余额结转')
   if (pool.cloudTrial) return
   // Drop one idle connection owned by this disposable test database.
   const control = await pool.connect()
   const idle = await pool.connect()
   const pid = idle.processID
-  const disconnected = new Promise(resolve => idle.once('end', resolve))
+  const disconnected = new Promise((resolve) => idle.once('end', resolve))
   idle.release()
   try {
     const result = await control.query('select pg_terminate_backend($1) as dropped', [pid])

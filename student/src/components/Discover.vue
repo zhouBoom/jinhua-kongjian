@@ -273,7 +273,7 @@ function dial(v) {
             >
             <view class="muted">{{
               v.id === 'week'
-                ? '仅限首购，首课日起算，限周卡体验班'
+                ? '仅限首购，可约周卡体验班，支持先买卡再约课'
                 : '用满约 ¥' + (v.price / 100 / (v.u + v.w)).toFixed(2) + ' / 节'
             }}</view>
           </view>

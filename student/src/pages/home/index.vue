@@ -26,6 +26,7 @@ const {
   panel,
   memo,
   send,
+  busy,
   nav,
   kid,
   boot,
@@ -122,7 +123,9 @@ const monthly = computed(() => s.value.cards.filter((x) => ['plus', 'light'].inc
 const paid = computed(() => s.value.cards.filter((x) => x.sku !== 'gift'))
 const validOn = (x, when) =>
   x.begins <= when && x.ends >= when && !(x.pause_start && x.pause_start <= when && when <= x.pause_end)
-const pausable = computed(() => monthly.value.find((x) => validOn(x, s.value.today) && !x.pause_start))
+const pausable = computed(() =>
+  paid.value.find((x) => !['week', 'season'].includes(x.sku) && validOn(x, s.value.today) && !x.pause_start),
+)
 const card = computed(() => {
   const cards = s.value.cards
   const active = cards.filter((x) => validOn(x, s.value.today))
@@ -161,7 +164,7 @@ function cardFor(session) {
         ms(original.starts) - ms(s.value.now) >= 7200000
       ) {
         returned.begins = when
-        returned.ends = date(ms(session.starts) + 6 * 86400000)
+        returned.ends = date(ms(session.starts) + ms(x.ends) - ms(x.begins))
       }
       return returned
     })
@@ -169,6 +172,14 @@ function cardFor(session) {
   return (session.weekday && available.find((x) => x.w > 0)) || available.find((x) => x.u > 0)
 }
 const product = (sku) => (sku !== 'gift' ? s.value.products.find((p) => p.id === sku) : { name: '推荐赠课' })
+const issuedName = (x) => x.issued_name || product(x.sku).name
+const nextStart = computed(() =>
+  paid.value.reduce((start, c) => (c.ends >= start ? date(ms(c.ends) + 86400000) : start), s.value.today),
+)
+const offered = computed(() =>
+  s.value.products.filter((v) => v.enabled && v.id !== 'season' && !(v.id === 'week' && paid.value.length)),
+)
+const starter = computed(() => offered.value.find((v) => v.id === 'week') || offered.value[0])
 const club = ref('两馆'),
   match = ref(true),
   selected = ref(0),
@@ -319,8 +330,8 @@ function ticket(t, id = null, cid = null) {
 }
 function pick(p) {
   sku.value = p.id
-  beg.value = dates.value.find((d) => paid.value.every((c) => c.ends < d.day))?.day || s.value.today
-  selected.value = firsts.value[0]?.id || 0
+  beg.value = nextStart.value
+  selected.value = 0
   open('确认开卡')
 }
 function switchKid(id) {
@@ -348,11 +359,13 @@ async function submit(op) {
   if (await send(a, op === 'queue' ? '已加入候补' : '预约记录已更新')) go(2)
 }
 async function buy() {
-  if (!(await ask('模拟开卡', '我已了解有效期、课次与请假规则。本次不会真实扣款。'))) return
-  const a = { op: 'buy', sku: sku.value }
-  if (a.sku === 'week') a.lid = selected.value
+  if (busy.value || !s.value.mockPurchase) return
+  const { name, price, u, w, days, enabled } = p.value
+  const a = { op: 'buy', sku: sku.value, offer: { name, price, u, w, days, enabled } }
+  if (a.sku === 'week' && selected.value) a.lid = selected.value
   else a.start = beg.value
-  if (await send(a, '已模拟开卡')) go(a.sku === 'week' ? 2 : 0)
+  const student = who.value.name
+  if (await send(a, '模拟购买成功，已绑定' + student + '，未扣款')) go(a.lid ? 2 : 4)
 }
 function requestRefund(oid) {
   const original = paid.value.find((x) => x.oid === oid)
@@ -529,14 +542,16 @@ async function withdrawVisit() {
           ><image class="art" src="/static/jump.svg" mode="aspectFit" /><view
             class="bold"
             style="font-size: 18px"
-            >{{ card ? product(card.sku).name : '第一次来跑酷？' }}</view
+            >{{ card ? issuedName(card) : '第一次来跑酷？' }}</view
           ><view class="sub">{{ card ? '有效至 ' + card.ends : '新学员专属体验' }}</view>
           <view v-if="cardState" class="big">{{ cardState }}</view>
           <view v-else-if="card"
             ><text class="big">{{ card.u }}</text
             >通用　<text class="big">{{ card.w }}</text
             >周内</view
-          ><view v-else><text class="big">¥129</text> / 2 节</view>
+          ><view v-else-if="starter"
+            ><text class="big">¥{{ starter.price / 100 }}</text> / {{ starter.u + starter.w }} 节</view
+          ><view v-else>请咨询场馆</view>
           <view class="sub">{{
             cardState
               ? cardState === '待生效'
@@ -544,9 +559,11 @@ async function withdrawVisit() {
                 : '查看课程卡和使用记录'
               : card
                 ? '剩余可预约次数'
-                : '首课起 7 天有效'
-          }}</view><view class="button lime" @click="go(cardState ? 4 : 1)"
-            >{{ cardState ? '我的课程卡' : card ? '立即约课' : '看本周体验课'
+                : starter
+                  ? starter.name + ' · ' + starter.days + ' 天有效'
+                  : '暂无在售课程卡'
+          }}</view><view class="button lime" @click="card ? go(cardState ? 4 : 1) : open('购买课程')"
+            >{{ cardState ? '我的课程卡' : card ? '立即约课' : '选择课程卡'
             }}<image class="jump-icon" src="/static/ArrowUpRight.svg" aria-hidden="true" /></view
         ></view>
         <view class="shortcuts"
@@ -716,7 +733,7 @@ async function withdrawVisit() {
         ></view>
         <view v-for="v in s.cards" :key="v.id" class="card"
           ><view class="line bold"
-            >{{ product(v.sku).name
+            >{{ issuedName(v)
             }}<text class="pill">{{
               v.ends < s.today
                 ? '已到期'
@@ -734,7 +751,12 @@ async function withdrawVisit() {
               >明细<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
           ></view>
           <picker
-            v-if="v.begins > s.today && !v.shifted && v.sku !== 'week'"
+            v-if="
+              v.begins > s.today &&
+              !v.shifted &&
+              !['week', 'season'].includes(v.sku) &&
+              v.begins <= dates[6].day
+            "
             mode="date"
             :start="s.today"
             :end="dates[6].day"
@@ -819,7 +841,7 @@ async function withdrawVisit() {
             <template v-else
               ><view class="item"
                 >本次使用<text
-                  >{{ product(bookingCard.sku).name }} · {{ useWeek ? '周内' : '通用' }} 1 次</text
+                  >{{ issuedName(bookingCard) }} · {{ useWeek ? '周内' : '通用' }} 1 次</text
                 ></view
               ><view class="item"
                 >有效至<text>{{ bookingCard.ends }}</text></view
@@ -837,41 +859,45 @@ async function withdrawVisit() {
           </template>
           <template v-if="panel === '购买课程'"
             ><view class="tip">每节 60 分钟。通用次数可约两馆指定班，周内次数限新馆周二至周五指定班。</view>
-            <view v-for="v in s.products" :key="v.id"
-              ><view v-if="v.enabled && v.id !== 'season' && !(v.id === 'week' && paid.length)" class="card">
+            <view v-if="s.mockPurchase" class="tip">当前学员 · {{ who.name }}　模拟购买，不扣款</view>
+            <view v-for="v in offered" :key="v.id"
+              ><view class="card">
                 <view class="line bold"
                   >{{ v.name }}<text class="period">¥{{ v.price / 100 }}</text></view
                 ><view class="line"
                   ><view class="sub"
                     >{{ v.days }} 天 · 通用 {{ v.u }} + 周内 {{ v.w
                     }}<view>用满 ¥{{ (v.price / 100 / (v.u + v.w)).toFixed(2) }} / 节</view></view
-                  ><view class="button sm" @click="pick(v)">查看</view></view
+                  ><view class="button sm select-product" @click="pick(v)">选购</view></view
                 ></view
               ></view
             >
-            <view v-if="monthly.length && product('season').enabled" class="item" @click="open('续费季卡')"
-              >续费季卡 · ¥1,099 / 3 个月
-              <image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
-            ><view class="item" @click="open('请假规则')"
-              >请假与爽约规则<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
-          ></template>
-          <template v-if="panel === '续费季卡'"
-            ><view class="tip"
-              >¥1,099，连续三个自然月，较三张成长月卡省 98 元。每月首日开放 6 次通用和 2
-              次周内，已发余量可结转至季末。仅登记意向，不扣款、不占座。</view
-            ><view class="button" @click="send({ op: 'buy', sku: 'season' }, '已登记续费意向')"
-              >登记意向</view
-            ></template
-          >
+            <view
+              v-if="monthly.length && product('season')?.enabled"
+              class="item"
+              @click="pick(product('season'))"
+            >
+              {{ product('season').name }} · ¥{{ product('season').price / 100 }} / 3 个月
+              <image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true"
+            /></view>
+            <view v-if="!offered.length && !(monthly.length && product('season')?.enabled)" class="empty"
+              >暂无适合当前学员的在售课卡</view
+            >
+            <view class="item" @click="open('请假规则')"
+              >请假与爽约规则<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true"
+            /></view>
+          </template>
           <template v-if="panel === '确认开卡'"
             ><view class="card"
               ><view class="line bold"
                 >{{ who.name }} · {{ p.name }}<text>¥{{ p.price / 100 }}</text></view
-              >{{ p.days }} 天 · 通用 {{ p.u }} + 周内 {{ p.w
-              }}<view class="sub">只用通用课每次 ¥{{ (p.price / 100 / p.u).toFixed(2) }}</view></view
+              >{{ sku === 'season' ? '3 个月' : p.days + ' 天' }} · 通用 {{ p.u }} + 周内 {{ p.w
+              }}<view class="sub">用满每节 ¥{{ (p.price / 100 / (p.u + p.w)).toFixed(2) }}</view></view
             >
             <template v-if="sku === 'week'"
-              ><view class="tip">选首课，含当天 7 天有效。第二节需另约。</view
+              ><view class="tip">可同时约首课，从首课日起算 {{ p.days }} 天。只买卡从今天起算。</view
+              ><view class="item" @click="selected = 0"
+                >只买卡，稍后约课<text class="link">{{ selected ? '选择' : '已选' }}</text></view
               ><view v-for="x in firsts" :key="x.id" class="item" @click="selected = x.id"
                 >{{ stamp(x.starts) }} · {{ x.gym }}
                 <view class="link"
@@ -882,12 +908,16 @@ async function withdrawVisit() {
                     aria-hidden="true"
                   />{{ selected === x.id ? '首课' : '余 ' + left(x) }}</view
                 ></view
-              ><view v-if="!firsts.length">暂无可选体验班次</view></template
+              ><view v-if="!firsts.length">暂无可选体验班次，可先买卡</view></template
+            >
+            <view v-else-if="nextStart > dates[6].day" class="item"
+              >接续原卡生效<text>{{ beg }}</text></view
             >
             <picker
               v-else
               mode="date"
-              :start="s.today"
+              :value="beg"
+              :start="nextStart"
               :end="dates[6].day"
               @change="beg = $event.detail.value"
               ><view class="item"
@@ -895,14 +925,22 @@ async function withdrawVisit() {
                   >{{ beg
                   }}<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view></view
             ></picker>
+            <view v-if="sku === 'season'" class="tip"
+              >分三期发放，每月通用 {{ p.u / 3 }} 次、周内 {{ p.w / 3 }} 次，未用课次可结转至季末。</view
+            >
             <view class="tip">提前 2 小时可正常取消。每人每天最多一节，同时最多待上两节。</view
             ><view v-if="overlap" class="tip"
               >该生效日与现有课程卡重叠，请选择旧卡到期后的日期。最早可提前 6 天办理。</view
             >
-            <view v-else-if="s.demo && (sku !== 'week' || l)" class="button" @click="buy"
-              >模拟开卡 · ¥{{ p.price / 100 }}</view
-            ><view v-else class="sub">暂不可在线开卡</view></template
-          >
+            <view v-else-if="!p.enabled" class="tip">该卡已停售，请返回重新选择</view>
+            <view v-else-if="s.mockPurchase">
+              <view class="sub pad">仅供测试，不会扣款。购买后自动绑定至 {{ who.name }}。</view>
+              <view class="button checkout" @click="buy">{{
+                busy ? '正在开卡…' : '模拟购买 · ¥' + p.price / 100
+              }}</view>
+            </view>
+            <view v-else class="sub">当前未开通在线收款，请联系场馆。</view>
+          </template>
           <template v-if="panel === '切换学员'"
             ><view v-if="!s.demo" class="item" @click="bind"
               >备用绑定码 · 添加孩子<image
@@ -934,7 +972,7 @@ async function withdrawVisit() {
           >
           <template v-if="panel === '订单与售后'"
             ><view v-for="x in s.orders" :key="x.id" class="item"
-              >{{ product(x.sku).name }} · ¥{{ x.cents / 100 }} · {{ x.status
+              >{{ x.offer?.name || product(x.sku).name }} · ¥{{ x.cents / 100 }} · {{ x.status
               }}<text v-if="paid.some((c) => c.oid === x.id)" class="link" @click="requestRefund(x.id)"
                 >退款申请</text
               ></view
