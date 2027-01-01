@@ -188,7 +188,7 @@ export async function phoneFlow({ official, post, admin, student }) {
     await post(official, 'action', { op: 'sale', flag: true, sku: 'gift' }, admin, 409)
     console.log('✓ 卡种增改、重复与越权拦截、换 AppID 禁用、云端模拟购卡、历史快照、续费与停售')
     const guest = await preview('13900000999')
-    assert(guest.guestToken && !guest.token && !guest.studentReady && !guest.hasCoach)
+    assert(guest.guestToken && !guest.token && guest.studentReady && guest.canEnroll && !guest.hasCoach)
     await state(guest.guestToken, 401)
     const discover = async () =>
       (
@@ -223,6 +223,48 @@ export async function phoneFlow({ official, post, admin, student }) {
     assert.equal((await state(linked.token)).lessons.find(lesson).topic, '新班次联动')
     const own = (await state(c.token)).lessons
     assert(own.some(lesson) && own.every((l) => l.coach === staff.id))
+    const intent = await post(
+      official,
+      'visit',
+      { gym: '新馆', consent: true, preference: '周末下午', mobile: '13900000999' },
+      guest.guestToken,
+    )
+    const ticket = intent.visit.id
+    const findLead = async () => (await state(admin)).leads.find((x) => x.id === ticket)
+    assert.equal((await findLead()).stage, '咨询')
+    const { id: week, ...quote } = before.products.find((p) => p.id === 'week')
+    const profile = {
+      name: '自助学员',
+      age: 6,
+      consent: true,
+      purchase: { sku: week, offer: { ...quote, enabled: true } },
+    }
+    const register = (body, status, session = guest.guestToken) =>
+      post(official, 'enroll', body, session, status)
+    await register(profile, 403, (await preview()).guestToken)
+    await register({ ...profile, level: '进阶' }, 400)
+    await register({ ...profile, consent: false }, 400)
+    await register(
+      { ...profile, purchase: { sku: week, offer: { ...profile.purchase.offer, price: 1 } } },
+      409,
+    )
+    assert.equal((await findLead()).kid, null)
+    const enrolled = await register(profile)
+    assert.deepEqual(await register(profile), enrolled)
+    const home = await state(guest.guestToken)
+    assert.equal(home.children.length, 1)
+    assert.equal(home.children[0].level, '启蒙')
+    assert.equal(home.orders.length, 1)
+    assert.equal(home.cards[0].kid, enrolled.kid)
+    assert.equal(home.visit, null)
+    assert.equal((await findLead()).kid, enrolled.kid)
+    assert.equal((await findLead()).stage, '已购卡')
+    assert.equal((await state((await preview('13900000999')).token)).kid, enrolled.kid)
+    const fresh = await preview('13900000998')
+    const result2 = await register({ name: '首次建档', age: 7, consent: true }, 200, fresh.guestToken)
+    assert.equal((await state(fresh.guestToken)).kid, result2.kid)
+    assert.equal((await state(fresh.guestToken)).orders.length, 0)
+    console.log('✓ 无档案自助注册、购卡原子绑定、意向可见与转化、登录复用、无授权和改价拦截')
     const otherCoach = await preview('13900000123')
     assert.equal(otherCoach.role, 'coach')
     assert(!(await state(otherCoach.token)).lessons.some(lesson))

@@ -163,7 +163,7 @@ async function publish(flag) {
 </script>
 <template>
   <view class="screen">
-    <view class="line brand"
+    <view v-if="s || error" class="line brand"
       ><view class="flex brand-name"
         ><image src="/static/mark.svg" />进化空间 <text v-if="!unified" class="sub">教练工作台</text></view
       ><view v-if="s || unified" class="flex"
@@ -172,7 +172,12 @@ async function publish(flag) {
         ><text v-if="s && s.demo" class="time tap" @click="clock">模拟 {{ hm(s.now) }}</text></view
       ></view
     >
-    <view v-if="!s && !error" class="card">正在加载教练工作台…</view>
+    <view v-if="!s && !error" class="welcome-load">
+      <view class="welcome-sign"><image src="/static/mark.svg" mode="aspectFit" /><view>进化空间</view></view>
+      <view class="track-bar"><view></view></view>
+      <view class="load-caption">正在打开教练工作台</view>
+    </view>
+
     <view v-if="error" class="page-error" @click="boot()">{{ error }} · 重试</view>
     <view v-if="error" class="button" @click="bind">输入教练绑定码</view>
     <template v-if="s">

@@ -44,6 +44,10 @@ const {
   switchNumber,
   enterNumber,
   studentReady,
+  canEnroll,
+  mockEnrollment,
+  enroll,
+  progress,
   quickLogin,
   coachAccess,
   unbound,
@@ -390,6 +394,94 @@ function moving() {
   nav(1)
 }
 
+const chosenPass = ref(null),
+  showProfile = ref(false),
+  nickname = ref(''),
+  age = ref(''),
+  approved = ref(false),
+  joining = ref(false),
+  joinError = ref('')
+watch([nickname, age, approved], () => {
+  joinError.value = ''
+})
+function resetProfile() {
+  nickname.value = age.value = joinError.value = ''
+  approved.value = false
+}
+function loginNumber() {
+  chosenPass.value = null
+  switchNumber()
+}
+function closeNumber() {
+  chooseNumber.value = false
+  chosenPass.value = null
+}
+function changeParent() {
+  closeProfile()
+  loginNumber()
+}
+function orderPass(product, grant) {
+  chosenPass.value = product || null
+  if (canEnroll.value) {
+    showProfile.value = true
+    joinError.value = ''
+  } else if (grant) quickLogin(grant)
+  else switchNumber()
+}
+function closeProfile() {
+  if (joining.value) return
+  showProfile.value = false
+  chosenPass.value = null
+  joinError.value = ''
+}
+watch([canEnroll, unbound], ([ok, guest]) => {
+  resetProfile()
+  showProfile.value = ok && guest
+})
+watch(s, (data, old) => {
+  if (!data || old || !chosenPass.value || joining.value) return
+  const id = chosenPass.value.id
+  chosenPass.value = null
+  const item = data.products.find((x) => x.id === id && x.enabled)
+  if (item && (id === 'season' ? monthly.value.length : offered.value.some((p) => p.id === id))) pick(item)
+  else {
+    open('购买课程')
+    toast('这张卡已停售或不符合购买条件，请重新选择')
+  }
+})
+async function finishProfile() {
+  if (joining.value) return
+  const name = nickname.value.trim(),
+    years = Number(age.value)
+  if (!name || name.length > 12) return (joinError.value = '请填写孩子昵称，最多 12 个字')
+  if (!Number.isInteger(years) || years < 3 || years > 18)
+    return (joinError.value = '请填写 3 至 18 岁的年龄')
+  if (!approved.value) return (joinError.value = '请确认监护人授权后继续')
+  joining.value = true
+  joinError.value = ''
+  const v = chosenPass.value
+  const purchase =
+    v && mockEnrollment.value
+      ? { sku: v.id, offer: { name: v.name, u: v.u, w: v.w, price: v.price, days: v.days, enabled: true } }
+      : undefined
+  try {
+    await enroll({ name, age: years, consent: true, purchase })
+    showProfile.value = false
+    chosenPass.value = null
+    if (purchase) {
+      go(4)
+      toast('已绑定' + name + '，模拟购买未扣款')
+    } else {
+      go(0)
+      open('购买课程')
+    }
+  } catch (e) {
+    joinError.value = e.message || '暂未完成，请确认网络后再试'
+    if (/售价|停售/.test(joinError.value)) await refreshGuest()
+  } finally {
+    joining.value = false
+  }
+}
 const info = ref(null),
   waiting = ref(false),
   problem = ref('')
@@ -447,7 +539,9 @@ async function withdrawVisit() {
       :info="info"
       :phone="phone"
       :preview="preview"
-      @manual="switchNumber"
+      @manual="loginNumber"
+      :can-enroll="canEnroll"
+      @order="orderPass"
       :ready="studentReady"
       :staff="coachAccess"
       :waiting="waiting"
@@ -457,18 +551,63 @@ async function withdrawVisit() {
       @coach="enterCoach"
       @save="refreshGuest"
     />
+    <view v-if="showProfile && canEnroll && unbound && info" class="mask signup-mask" @click="closeProfile">
+      <view class="sheet signup-sheet" @click.stop="">
+        <view class="line"
+          ><view class="title bold">{{ chosenPass ? '确认购卡' : '添加孩子' }}</view
+          ><view class="link tap" @click="closeProfile">稍后再说</view></view
+        >
+        <view v-if="chosenPass" class="first-offer">
+          <view class="line bold"
+            >{{ chosenPass.name }}<text>¥{{ chosenPass.price / 100 }}</text></view
+          >
+          <view>通用 {{ chosenPass.u }} 次 · 周内 {{ chosenPass.w }} 次 · {{ chosenPass.days }} 天</view>
+        </view>
+        <view class="sub pad">首次填写后自动关联当前号码，下次登录直接查看课卡。</view>
+        <view class="join-fields">
+          <view class="grow"
+            ><view class="bold">孩子昵称</view
+            ><input class="kid-input" :maxlength="12" v-model="nickname" placeholder="填写昵称"
+          /></view>
+          <view class="kid-years"
+            ><view class="bold">年龄（岁）</view
+            ><input class="age-input" type="number" :maxlength="2" v-model="age" placeholder="3–18"
+          /></view>
+        </view>
+        <view class="sub">新学员默认进入启蒙班。{{ preview ? '测试期间请使用虚构资料。' : '' }}</view>
+        <view class="agreement" @click="approved = !approved"
+          ><view class="agree-box" :class="{ checked: approved }"
+            ><image v-if="approved" src="/static/Check.svg" /></view
+          ><text>我是孩子的监护人，同意场馆使用以上信息建立课卡档案并安排课程。</text></view
+        >
+        <view class="number-error" v-if="joinError">{{ joinError }}</view>
+        <view class="sub" v-if="chosenPass">{{
+          mockEnrollment
+            ? '今日生效，自动绑定当前孩子。不预约首课，不扣款。'
+            : '暂未开通在线支付，仅建立学员档案。'
+        }}</view>
+        <view class="button finish-profile" @click="finishProfile">{{
+          joining
+            ? '正在保存…'
+            : chosenPass && mockEnrollment
+              ? '模拟购买 · ¥' + chosenPass.price / 100
+              : '保存并选卡'
+        }}</view>
+        <view class="link swap-phone" v-if="preview && !joining" @click="changeParent">切换手机号</view>
+      </view>
+    </view>
     <view
       v-if="preview && chooseNumber && (s || (unbound && info))"
       class="mask"
       style="z-index: 80"
-      @click="chooseNumber = false"
+      @click="closeNumber"
     >
       <view class="sheet" @click.stop>
         <view class="line"
           ><view class="title bold">手机号登录</view
-          ><view class="tap link" @click="chooseNumber = false">关闭</view></view
+          ><view class="tap link" @click="closeNumber">关闭</view></view
         >
-        <view class="sub">输入后台登记的教练本人或监护人手机号，无需验证码。</view>
+        <view class="sub">新家长可直接登录选卡，教练请用馆方登记的号码。</view>
         <input
           class="login-number"
           type="number"
@@ -481,9 +620,7 @@ async function withdrawVisit() {
         />
         <view v-if="numberError" class="number-error">{{ numberError }}</view>
         <view class="button" @click="enterNumber">进入进化空间</view>
-        <view class="sub" style="margin-top: 12px; text-align: center"
-          >未登记的号码只能浏览课表和登记体验</view
-        >
+        <view class="sub" style="margin-top: 12px; text-align: center">测试免验证码，请使用虚构号码</view>
       </view>
     </view>
     <view v-if="s" class="line brand"
@@ -494,14 +631,10 @@ async function withdrawVisit() {
         ><text v-if="s && s.demo" class="time" @click="clock">模拟 {{ hm(s.now) }}</text></view
       ></view
     >
-    <view v-if="!s && !info && !error" class="card">
-      <image
-        src="/static/parkour-cover.jpg"
-        mode="widthFix"
-        style="width: 100%; border-radius: 16px; margin-bottom: 14px"
-      />
-      <view class="bold">正在登录进化空间…</view>
-      <view class="sub">首次连接可能需要几秒钟</view>
+    <view v-if="!s && !info && !error" class="welcome-load">
+      <view class="welcome-sign"><image src="/static/mark.svg" mode="aspectFit" /><view>进化空间</view></view>
+      <view class="track-bar"><view></view></view>
+      <view class="load-caption">{{ progress }}</view>
     </view>
     <view v-if="error" class="page-error" @click="boot()">{{ error }} · 点击重试</view>
     <view v-if="error && !s" class="button ghost" @click="bind">备用方式 · 输入绑定码</view>
@@ -1013,6 +1146,73 @@ async function withdrawVisit() {
 </template>
 
 <style scoped>
+.signup-mask {
+  z-index: 64;
+}
+.first-offer {
+  background: #055448;
+  color: #e2f5ee;
+  border-radius: 16px;
+  padding: 16px;
+  margin-top: 16px;
+  font-size: 13px;
+}
+.first-offer .line {
+  font-size: 18px;
+  color: #fff;
+  margin-bottom: 4px;
+}
+.first-offer text {
+  color: #d8fa77;
+}
+.join-fields {
+  display: flex;
+  gap: 14px;
+  margin: 14px 0 4px;
+}
+.kid-years {
+  width: 32%;
+}
+.join-fields input {
+  height: 46px;
+  border: 1px solid #daeae5;
+  border-radius: 12px;
+  padding: 0 12px;
+  margin: 8px 0;
+}
+.agreement {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 13px;
+  color: #345750;
+  padding: 17px 0;
+}
+.agree-box {
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  border: 1px solid #96b5aa;
+  border-radius: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.agree-box.checked {
+  background: #dcf6e6;
+  border-color: #01856b;
+}
+.agree-box image {
+  width: 16px;
+  height: 16px;
+}
+.swap-phone {
+  justify-content: center;
+  font-size: 13px;
+  margin-top: 12px;
+  min-height: 32px;
+}
+
 .student-profile {
   min-width: 0;
 }

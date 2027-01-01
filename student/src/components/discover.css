@@ -524,3 +524,30 @@
     font-size: 13px;
   }
 }
+.sheet.pass-sheet {
+  overflow: hidden;
+  padding-bottom: calc(10px + env(safe-area-inset-bottom));
+}
+.pass-scroll {
+  display: block;
+  height: 44vh;
+  max-height: 380px;
+  width: 100%;
+}
+.pass-scroll.one-pass {
+  height: 170px;
+  max-height: 42vh;
+}
+.pass-actions {
+  border-top: 1px solid #e1eee7;
+  margin-top: 6px;
+}
+.pass-actions .trial {
+  margin: 12px 0 0;
+}
+.more-trial {
+  color: #38675d;
+  text-align: center;
+  padding: 11px 0 3px;
+  font-size: 13px;
+}

@@ -193,6 +193,102 @@ export default async function ui(app, pool) {
         assert.equal(calls[1].phoneCode, undefined)
         await p.close()
       })
+      await check('新家长从卡片进入，跨登录保留报价，免登记意向完成首次购卡', async () => {
+        const p = await browser.newPage({ viewport: { width: 375, height: 812 } })
+        p.setDefaultTimeout(4800)
+        p.on('pageerror', (e) => errors.push(e.message))
+        const product = { id: 'week', name: '新人周卡', price: 12900, u: 2, w: 0, days: 7 }
+        const { id, ...offer } = product
+        let submitted,
+          visits = 0
+        const auth = (
+          await app.inject({ method: 'POST', url: '/api/login', payload: { role: 'student' } })
+        ).json()
+        const data = (
+          await app.inject({ url: '/api/state', headers: { authorization: 'Bearer ' + auth.token } })
+        ).json()
+        await p.route('**/api/config', async (r) => {
+          await new Promise((resolve) => setTimeout(resolve, 500))
+          await r.fulfill({ json: { demo: true, preview: true } })
+        })
+        await p.route('**/api/login', (r) => {
+          const pending = !!r.request().postDataJSON().previewPhone
+          return r.fulfill({
+            json: {
+              role: 'student',
+              preview: true,
+              studentReady: pending,
+              canEnroll: pending,
+              mockPurchase: true,
+              guestToken: 'pending',
+            },
+          })
+        })
+        await p.route('**/api/discover', (r) =>
+          r.fulfill({
+            json: {
+              today: data.today,
+              venues: [{ id: '新馆' }],
+              products: [
+                product,
+                ...['体验卡', '轻享月卡', '成长月卡', '进阶季卡'].map((name, i) => ({
+                  ...product,
+                  id: 'option' + i,
+                  name,
+                })),
+              ],
+              lessons: [],
+            },
+          }),
+        )
+        await p.route('**/api/visit', (r) => {
+          visits++
+          return r.abort()
+        })
+        await p.route('**/api/enroll', (r) => {
+          submitted = r.request().postDataJSON()
+          return r.fulfill({ json: { kid: data.kid } })
+        })
+        await p.route('**/api/state*', (r) => r.fulfill({ json: data }))
+        await p.goto(root + '/student/')
+        await p.locator('.welcome-sign').waitFor()
+        if (process.env.JH_SHOTS) await p.screenshot({ path: process.env.JH_SHOTS + '/启动.png' })
+        await p.locator('.pass').first().click()
+        for (const [width, height] of [
+          [320, 600],
+          [375, 812],
+        ]) {
+          await p.setViewportSize({ width, height })
+          const button = await p.locator('.order-pass').boundingBox()
+          assert(button && button.y >= 0 && button.y + button.height <= height)
+        }
+        await capture(p, '访客选购')
+        await p.locator('.order-pass').click()
+        await p.locator('.login-number input').fill('13900000139')
+        await exact(p, '进入进化空间').click()
+        await p.locator('.first-offer').filter({ hasText: '129' }).waitFor()
+        await p.locator('.kid-input input').fill('测试新生')
+        await p.locator('.age-input input').fill('6')
+        await p.locator('.finish-profile').click()
+        await p.locator('.number-error').filter({ hasText: '监护人' }).waitFor()
+        assert.equal(submitted, undefined)
+        await p.locator('.agreement').click()
+        for (const width of [320, 375, 430]) {
+          await p.setViewportSize({ width, height: width === 320 ? 600 : 812 })
+          await capture(p, '首次购买-' + width)
+          assert(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+        }
+        await p.locator('.finish-profile').click()
+        await p.locator('.heading').filter({ hasText: '我的课程卡' }).waitFor()
+        assert.deepEqual(submitted, {
+          name: '测试新生',
+          age: 6,
+          consent: true,
+          purchase: { sku: id, offer: { ...offer, enabled: true } },
+        })
+        assert.equal(visits, 0)
+        await p.close()
+      })
       await check('后台手机号建档、显示尾号、解除关联，默认不签发备用码', async () => {
         const w = await open('/', '消息与设置', 1280)
         w.on('dialog', (d) => d.accept())

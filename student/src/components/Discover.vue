@@ -5,12 +5,13 @@ const props = defineProps({
   info: Object,
   phone: Boolean,
   preview: Boolean,
+  canEnroll: Boolean,
   ready: Boolean,
   staff: Boolean,
   waiting: Boolean,
   problem: String,
 })
-const emit = defineEmits(['manual', 'bind', 'quick', 'coach', 'save'])
+const emit = defineEmits(['manual', 'order', 'bind', 'quick', 'coach', 'save'])
 const pane = ref(''),
   gym = ref('新馆'),
   pick = ref(null),
@@ -46,6 +47,16 @@ const firsts = computed(() =>
 const visit = computed(() => props.info.visit)
 const venue = computed(() => props.info.venues.find((v) => v.id === gym.value))
 const products = computed(() => props.info.products.filter((x) => x.id !== 'season').slice(0, 2))
+const selectedPass = computed(
+  () => props.info.products.find((v) => v.id === focus.value) || products.value[0] || props.info.products[0],
+)
+function order(grant) {
+  const product = selectedPass.value
+  if (!product || props.waiting) return
+  if (grant && !grant.detail?.cloudID && !grant.detail?.code) return toast('已取消授权')
+  pane.value = ''
+  emit('order', product, grant)
+}
 const hasSlots = computed(() => props.info.lessons.some((x) => x.guest_open && x.available))
 const planName = computed(() =>
   visit.value ? (visit.value.trial_lid ? '我的预约' : '我的意向') : hasSlots.value ? '预约体验' : '登记体验',
@@ -230,7 +241,8 @@ function dial(v) {
       </view>
     </view>
     <view class="bottom">
-      <view v-if="preview && !ready && !staff" class="trial" @click="emit('manual')"
+      <view v-if="canEnroll" class="trial" @click="emit('order')">添加孩子并选卡</view>
+      <view v-else-if="preview && !ready && !staff" class="trial" @click="emit('manual')"
         >手机号登录<image class="next-icon" src="/static/ArrowRight.svg" aria-hidden="true"
       /></view>
       <button
@@ -243,43 +255,67 @@ function dial(v) {
       </button>
       <view v-else-if="staff" class="entry-link" @click="emit('coach')">教练工作台</view>
       <view v-else class="entry-link" @click="open('我的')">{{ ready ? '我的学员账号' : '登录帮助' }}</view>
-      <view :class="(preview || phone) && !ready && !staff ? 'entry-link' : 'trial'" @click="book()"
+      <view
+        :class="canEnroll || ((preview || phone) && !ready && !staff) ? 'entry-link' : 'trial'"
+        @click="book()"
         >{{ visit ? planName : hasSlots ? '预约体验课' : '登记体验意向'
         }}<image class="next-icon" src="/static/ArrowRight.svg" aria-hidden="true"
       /></view>
     </view>
     <view v-if="pane" class="mask" @click="!waiting && (pane = '')">
-      <view class="sheet" @click.stop="">
+      <view class="sheet" :class="{ 'pass-sheet': pane === '课程卡' }" @click.stop="">
         <view class="sheet-head"
           ><view class="strong">{{ pane }}</view
           ><view class="close" @click="!waiting && (pane = '')" aria-label="关闭"
             ><image class="ic" src="/static/X.svg" aria-hidden="true" /></view
         ></view>
         <template v-if="pane === '课程卡'">
-          <view
-            v-for="v in info.products"
-            :key="v.id"
-            class="detail"
-            :class="{ chosen: v.id === focus }"
-            @click="focus = v.id"
-          >
-            <view class="spread strong"
-              >{{ v.name }}<text>¥{{ v.price / 100 }}</text></view
-            >
+          <scroll-view scroll-y class="pass-scroll" :class="{ 'one-pass': info.products.length <= 1 }">
             <view
-              >{{ v.id === 'season' ? '限月卡续费 · 3 个月' : v.days + ' 天' }} · {{ v.u }} 次通用{{
-                v.w ? ' + ' + v.w + ' 次周内' : ''
-              }}</view
+              v-for="v in info.products"
+              :key="v.id"
+              class="detail"
+              :class="{ chosen: v.id === selectedPass?.id }"
+              @click="focus = v.id"
             >
-            <view class="muted">{{
-              v.id === 'week'
-                ? '仅限首购，可约周卡体验班，支持先买卡再约课'
-                : '用满约 ¥' + (v.price / 100 / (v.u + v.w)).toFixed(2) + ' / 节'
-            }}</view>
+              <view class="spread strong"
+                >{{ v.name
+                }}<text>{{ v.id === selectedPass?.id ? '已选 · ' : '' }}¥{{ v.price / 100 }}</text></view
+              >
+              <view
+                >{{ v.id === 'season' ? '限月卡续费 · 3 个月' : v.days + ' 天' }} · {{ v.u }} 次通用{{
+                  v.w ? ' + ' + v.w + ' 次周内' : ''
+                }}</view
+              >
+              <view class="muted">{{
+                v.id === 'week'
+                  ? '仅限首购，可约周卡体验班，支持先买卡再约课'
+                  : '用满约 ¥' + (v.price / 100 / (v.u + v.w)).toFixed(2) + ' / 节'
+              }}</view>
+            </view>
+            <view class="muted" v-if="!info.products.length">暂未上架课程卡</view>
+            <view class="muted">通用次数可约两馆指定的 60 分钟课程。周内次数限新馆周二至周五指定班。</view>
+          </scroll-view>
+          <view class="pass-actions">
+            <template v-if="selectedPass">
+              <view v-if="canEnroll && selectedPass.id === 'season'" class="muted"
+                >季卡仅限月卡老学员续费，请选择其他卡种。</view
+              >
+              <view v-else-if="canEnroll || preview" class="trial order-pass" @click="order()"
+                >{{ canEnroll ? '确认选购' : '登录并选购' }} · ¥{{ selectedPass.price / 100 }}</view
+              >
+              <button
+                v-else-if="phone"
+                class="trial instant order-pass"
+                open-type="getPhoneNumber"
+                @getphonenumber="order"
+              >
+                微信登录并选购
+              </button>
+              <view v-else class="muted">当前无法在线开卡，请联系场馆。</view>
+            </template>
+            <view class="more-trial" @click="book()">{{ visit ? planName : '先了解体验课' }}</view>
           </view>
-          <view class="muted" v-if="!info.products.length">暂未上架课程卡</view>
-          <view class="muted">通用次数可约两馆指定的 60 分钟课程。周内次数限新馆周二至周五指定班。</view>
-          <view class="trial" @click="book()">{{ planName }}</view>
         </template>
         <template v-if="pane === '一周课表'">
           <view class="muted">周一休馆 · 仅标有「预约体验」的班次可直接留位。</view>
@@ -305,9 +341,9 @@ function dial(v) {
             <view class="strong">{{ ready ? '学员账号已登录' : staff ? '学员端' : '登录进化空间' }}</view>
             {{
               preview
-                ? '输入后台登记的教练本人或监护人手机号即可登录。其他号码可继续浏览课表和登记体验。'
+                ? '新家长可直接登录、添加孩子并选购课程卡。教练使用馆方登记的本人号码。'
                 : ready
-                  ? '暂未关联孩子，可以先预约体验课。如果已有课卡，请确认馆内登记的监护人手机号，再重新登录。'
+                  ? '登录后可添加孩子并直接选购课程卡，也可以先体验。'
                   : '已登记的教练自动进入工作台，其他用户进入学员端。家长用馆内登记的手机号即可查看孩子的课卡。'
             }}
           </view>
@@ -402,7 +438,13 @@ function dial(v) {
               visit.trial_lid ? '已预留 1 个名额，请到馆出示编号。' : '此记录不占用线上课位。'
             }}</view></view
           >
-          <view class="trial" @click="pane = ''">完成</view>
+          <view
+            v-if="products.length && (preview || phone || canEnroll)"
+            class="trial"
+            @click="open('课程卡')"
+            >继续选购课程卡</view
+          >
+          <view class="cancel" @click="pane = ''">完成</view>
           <view v-if="visit.cancellable" class="cancel" @click="withdraw">{{
             visit.trial_lid ? '取消预约' : '撤回登记'
           }}</view>

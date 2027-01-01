@@ -32,7 +32,10 @@ export const ask = (title, content) =>
 // Only keep preview state in memory while moving between the two role pages.
 let previewNumber = ''
 export function useMobile(role) {
-  const preview = ref(false),
+  const canEnroll = ref(false),
+    mockEnrollment = ref(false),
+    progress = ref('正在连接场馆'),
+    preview = ref(false),
     chooseNumber = ref(false),
     number = ref(''),
     numberError = ref('')
@@ -154,6 +157,7 @@ export function useMobile(role) {
     if (authenticating || disposed) return
     const previous = { s: s.value, token, unbound: unbound.value, coach: coachAccess.value }
     authenticating = true
+    progress.value = enteredNumber || grant ? '正在匹配账号' : '正在连接场馆'
     unbound.value = false
     clearInterval(timer)
     token = ''
@@ -198,6 +202,7 @@ export function useMobile(role) {
         if (!code) throw Error('请通过微信登录进化空间')
       }
       const ref = auto ? uni.getStorageSync('jh-ref') : undefined
+      progress.value = '正在打开' + (role === 'coach' ? '教练工作台' : '进化空间')
       const login = await call('login', {
         role: auto ? 'auto' : role,
         persona,
@@ -219,16 +224,20 @@ export function useMobile(role) {
       if (auto && login.role === 'coach') return uni.reLaunch({ url: '/pages/coach/index' })
       coachAccess.value = (demo && !login.guestToken) || !!login.hasCoach
       studentReady.value = !!login.studentReady
+      canEnroll.value = !!login.canEnroll
+      mockEnrollment.value = !!login.mockPurchase
       if (login.guestToken) {
+        progress.value = '正在同步课程和课卡'
         if (enteredNumber && !studentReady.value) {
           previewNumber = ''
           toast('号码未登记，已进入访客模式')
         }
-        if ((grant || enteredNumber) && studentReady.value) toast('已登录学员端，可预约体验课')
+        if ((grant || enteredNumber) && studentReady.value && !canEnroll.value) toast('已登录学员端')
         token = login.guestToken
         unbound.value = true
         return
       }
+      progress.value = role === 'coach' ? '正在同步授课名单' : '正在同步课程和课卡'
       kid.value = 0
       token = login.token
       await load()
@@ -246,6 +255,19 @@ export function useMobile(role) {
     } finally {
       authenticating = false
     }
+  }
+  async function enroll(profile) {
+    const created = await call('enroll', profile)
+    kid.value = created.kid
+    try {
+      await load()
+    } catch {
+      throw Error('档案已保存，请重新登录核对课程卡')
+    }
+    canEnroll.value = false
+    unbound.value = false
+    clearInterval(timer)
+    resume()
   }
   let refreshing = false
   function resume() {
@@ -354,6 +376,10 @@ export function useMobile(role) {
     s,
     phone,
     preview,
+    canEnroll,
+    mockEnrollment,
+    enroll,
+    progress,
     chooseNumber,
     number,
     numberError,

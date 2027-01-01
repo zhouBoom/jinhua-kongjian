@@ -1,5 +1,18 @@
 import { z } from 'zod'
 import { invalid, transaction, domain, day } from './domain.mjs'
+import { phoneKey } from './wechat.mjs'
+// Only claim an intent for the same signed visitor AND the same contact.
+// A trial reservation retains its attendance stage even after a purchase.
+export async function attachLead(db, visitor, key, kid) {
+  const item = await db.one(
+    `select id,mobile from lead where visitor=$1 and kid is null and mobile is not null
+     and stage not in ('已取消','已购卡') order by id desc limit 1`,
+    visitor,
+  )
+  if (item && /^1[3-9]\d{9}$/.test(item.mobile) && phoneKey(item.mobile, false) === key)
+    await db.q('update lead set kid=$1 where id=$2', kid, item.id)
+}
+
 const week = 7 * 86400000
 const visit = z
   .object({
@@ -13,12 +26,12 @@ const visit = z
     consent: z.literal(true),
   })
   .strict()
-export async function myVisit(db, visitor, now) {
+export async function myVisit(db, visitor, now, kid = null, includeUnlinked = false) {
   if (!visitor) return null
   return (
     (await db.one(
       `select a.id,a.memo,a.stage,a.trial_lid,l.starts, (l.starts is null or l.starts>$2::timestamptz) as cancellable from lead a left join lesson l on l.id=a.trial_lid
-   where a.visitor=$1 and (
+   where a.visitor=$1 and ($3::int is null or a.kid=$3 or (a.kid is null and $4)) and (
     (a.trial_lid is null and a.stage in ('咨询','已预约') and a.created>$2::timestamptz-interval '7 days')
     or (l.state='open' and a.stage in ('已预约','已到馆','已购卡')
         and l.starts + l.duration * interval '1 minute' > $2)
@@ -26,6 +39,8 @@ export async function myVisit(db, visitor, now) {
    order by a.id desc limit 1`,
       visitor,
       now,
+      kid,
+      includeUnlinked,
     )) || null
   )
 }
@@ -52,7 +67,7 @@ export function visitRoutes(app, pool, demo, getToken) {
       getToken(req),
     )
     invalid(record?.visitor && (!write || !record.uid), '请重新登录后再试', 401)
-    return record.visitor
+    return record.visitor?.replace(/^trial:roster:/, '')
   }
   app.get('/api/discover', async (req) =>
     transaction(

@@ -1,5 +1,6 @@
 import { previewAllowed, previewLogin, previewEnabled, assertPreviewSession } from './preview.mjs'
-import { visitRoutes, myVisit } from './visit.mjs'
+import { enroll } from './enroll.mjs'
+import { visitRoutes, myVisit, attachLead } from './visit.mjs'
 import { consumeTicket } from './ticket.mjs'
 import { phoneEnabled, reservePhone, phoneKey, verifiedKey, miniCode } from './wechat.mjs'
 import { saveGuardian, studentAccount } from './guardian.mjs'
@@ -104,7 +105,15 @@ export async function server(pool, demo = false) {
         const preview = req.body.preview === true && previewAllowed(visitor)
         if (req.body.previewPhone !== undefined) {
           invalid(preview && !proof && !invite && !phoneCode, '仅限有效的体验登录', 403)
-          return previewLogin(pool, visitor, req.body.previewPhone, role, req.body.familyOnly === true)
+          if (ref) await transaction(pool, (db) => attribute(db, visitor, ref, openid))
+          const session = await previewLogin(
+            pool,
+            visitor,
+            req.body.previewPhone,
+            role,
+            req.body.familyOnly === true,
+          )
+          return { ...session, mockPurchase: mockPurchase(session) }
         }
         if (ref) await transaction(pool, (db) => attribute(db, visitor, ref, openid))
         invalid(!phoneCode || (!invite && !proof && !!secret && role === 'auto'), '请重新授权', 403)
@@ -162,18 +171,28 @@ export async function server(pool, demo = false) {
           if (!family.linked && target === 'student' && role === 'auto') {
             const guestToken = randomBytes(32).toString('hex')
             await q(
-              "insert into sessions(token,visitor,expires) values($1,$2,now()+interval '8 hours')",
+              "insert into sessions(token,visitor,expires,enroll_key,enroll_uid) values($1,$2,now()+interval '8 hours',$3,$4)",
               hash(guestToken),
               visitor,
+              key,
+              key ? current?.id : null,
             )
             return {
               role: 'student',
               preview,
               studentReady: !!current,
+              canEnroll: !!(key && current),
               needsBinding: !current,
               hasCoach: Boolean(staff),
               guestToken,
             }
+          }
+          if (key && family.linked) {
+            const kids = await q(
+              'select kid from family where uid=$1 and revoked is not true',
+              family.user.id,
+            )
+            if (kids.length === 1) await attachLead(db, visitor, key, kids[0].kid)
           }
           invalid(current?.active, '账号未绑定或已停用，请联系馆长', 403)
           const token = randomBytes(32).toString('hex')
@@ -209,6 +228,9 @@ export async function server(pool, demo = false) {
     previewEnabled() &&
     !!process.env.WX_APPID &&
     process.env.JH_MOCK_PURCHASE_APPID === process.env.WX_APPID
+  app.post('/api/enroll', { config: { rateLimit: { max: 12, timeWindow: 60000 } } }, (req) =>
+    enroll(pool, getToken(req), req.body, mockPurchase),
+  )
   const auth = async (req) => {
     const {
       rows: [user],
@@ -340,7 +362,13 @@ export async function server(pool, demo = false) {
         ).state(req.query.kid ? Number(req.query.kid) : undefined)
         if (!demo && u.role === 'student') {
           const entry = await db.one('select visitor from sessions where token=$1', getToken(req))
-          state.visit = await myVisit(db, entry?.visitor, state.now)
+          state.visit = await myVisit(
+            db,
+            entry?.visitor?.replace(/^trial:roster:/, ''),
+            state.now,
+            state.kid,
+            !u.preview,
+          )
         }
         return state
       },

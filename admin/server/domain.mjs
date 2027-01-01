@@ -390,6 +390,10 @@ export async function domain({ q, one }, demo, user, mockPurchase = false) {
           p.name,
         )
         await q("insert into ledger(cid,op,du,dw,created) values($1,'开卡',$2,$3,$4)", c.id, u, w, now)
+        await q(
+          "update lead set stage='已购卡' where kid=$1 and trial_lid is null and stage in ('咨询','已预约','已到馆')",
+          k,
+        )
         await notice(k, p.name + ' 模拟购买成功，未扣款。有效期 ' + begins + ' 至 ' + ends)
         if (l) await book(k, l)
         return c.id
@@ -755,7 +759,7 @@ export async function domain({ q, one }, demo, user, mockPurchase = false) {
     const children = coach
       ? []
       : await q(
-          `select id,name,age,level,limited ${boss ? ',guardian_tail,guardian_uid is not null as phone_bound' : ''} from child where $1::bool or exists(select 1 from family where uid=$2 and kid=child.id and revoked is not true) order by id`,
+          `select id,name,age,level,limited ${boss ? ",guardian_tail,guardian_uid is not null as phone_bound,exists(select 1 from audit log where log.action='selfEnroll' and (log.target->>'kid')=child.id::text) as self_enrolled" : ''} from child where $1::bool or exists(select 1 from family where uid=$2 and kid=child.id and revoked is not true) order by id`,
           !student,
           uid,
         )
@@ -849,7 +853,9 @@ export async function domain({ q, one }, demo, user, mockPurchase = false) {
         "select id,name,phone_tail,openid is not null as bound from users where active and role='coach' order by id",
       )
       s.leads = await q(
-        'select id,source,memo,stage,created,trial_lid,mobile from lead order by id desc limit 200',
+        `select a.id,a.source,a.memo,a.stage,a.created,a.trial_lid,a.mobile,a.kid,
+         exists(select 1 from orders o where o.kid=a.kid and o.status in ('已付','模拟已付')) as purchased
+         from lead a order by a.id desc limit 200`,
       )
       s.logs = await q(
         'select a.id,u.name,a.action,a.created,a.target from audit a join users u on a.uid=u.id order by a.id desc limit 100',

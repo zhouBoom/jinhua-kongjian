@@ -89,3 +89,8 @@ CREATE INDEX IF NOT EXISTS guardian_lookup ON child(guardian_phone_key) WHERE gu
 -- Preserve the offer accepted at purchase when the catalog changes.
 ALTER TABLE orders ADD COLUMN IF NOT EXISTS offer jsonb;
 ALTER TABLE card ADD COLUMN IF NOT EXISTS issued_name text;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS enroll_key text;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS enroll_tail text;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS enroll_uid int REFERENCES users;
+ALTER TABLE lead ADD COLUMN IF NOT EXISTS kid int REFERENCES child;
+CREATE INDEX IF NOT EXISTS lead_kid ON lead(kid) WHERE kid IS NOT NULL;

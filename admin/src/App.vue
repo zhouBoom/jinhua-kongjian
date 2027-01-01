@@ -100,6 +100,23 @@ watch([day, gym, tab], () => {
 const active = computed(() => lessons.value.filter((x) => x.state !== 'stopped'))
 const sum = (key) => active.value.reduce((n, l) => n + l[key], 0)
 const todo = computed(() => s.value.tickets.filter((x) => x.status === '待处理'))
+const leadSearch = ref('')
+const incoming = computed(() => (s.value?.leads || []).filter((x) => x.source === '小程序体验'))
+const openLeads = computed(() =>
+  incoming.value.filter((x) => ['咨询', '已预约'].includes(x.stage) && !x.purchased),
+)
+const visibleLeads = computed(() => {
+  const query = leadSearch.value.trim().toLowerCase()
+  return (s.value?.leads || []).filter((x) =>
+    ['T' + x.id, x.memo, x.source, x.stage, x.mobile, x.kid ? name(x.kid) : ''].some((value) =>
+      value?.toLowerCase().includes(query),
+    ),
+  )
+})
+function viewLeads(query = '') {
+  page(6)
+  leadSearch.value = query
+}
 const metrics = computed(() => [
   ['预约人次', sum('n'), '可开放 ' + sum('cap') + ' 席', 1],
   ['已到课', sum('arrived'), '以教练点名为准', 1],
@@ -121,7 +138,9 @@ const chart = computed(() =>
 const max = computed(() => Math.max(1, ...chart.value.map((x) => x.n)))
 const members = computed(() =>
   s.value.children.filter((x) =>
-    (x.name + ' P' + String(x.id).padStart(2, '0')).toLowerCase().includes(search.value.toLowerCase()),
+    (x.name + ' P' + String(x.id).padStart(2, '0') + ' ' + (x.guardian_tail || ''))
+      .toLowerCase()
+      .includes(search.value.toLowerCase()),
   ),
 )
 const cards = (k) => s.value.cards.filter((x) => x.kid === k)
@@ -315,6 +334,7 @@ async function submit(data) {
 }
 function page(i) {
   revealed.value = 0
+  leadSearch.value = ''
   tab.value = i
   panel.value = ''
   window.scrollTo(0, 0)
@@ -445,6 +465,7 @@ function decide(flag) {
   submit({ op: 'resolve', tid: ticket.value.id, flag, memo: f.memo })
 }
 const actions = {
+  selfEnroll: '家长自助建档',
   guardianPhone: '登记监护人手机号',
   guardianRevoke: '解除监护人手机号',
   staffPhone: '设置教练手机号',
@@ -534,7 +555,8 @@ const actions = {
         </div>
         <div class="login-err" role="alert" v-if="loginError">{{ loginError }}</div>
         <button type="submit" class="signin" :disabled="connecting">
-          {{ connecting ? '连接中…' : '登录' }} <span aria-hidden="true">→</span>
+          <template v-if="connecting"><i class="login-spin"></i>正在打开工作台</template
+          ><template v-else>登录 <span aria-hidden="true">→</span></template>
         </button>
       </form>
       <div class="entry-footer"><span>进化空间 · 少儿跑酷运动馆</span><span>甘肃 平凉</span></div>
@@ -585,6 +607,16 @@ const actions = {
             {{ g }}
           </button>
         </div>
+      </div>
+      <div v-if="admin && (tab === 0 || tab === 2)" class="lead-preview">
+        <div>
+          <b>小程序体验意向与预约</b><span>待跟进 {{ openLeads.length }} 条</span>
+        </div>
+        <button v-if="incoming.length" class="lead-latest" @click="viewLeads('T' + incoming[0].id)">
+          最近登记 · T{{ incoming[0].id }}　{{ incoming[0].memo }}　{{ incoming[0].stage }} ›
+        </button>
+        <small v-else>登记后会显示在这里，完成建档的孩子可在学员管理中查询。</small>
+        <button class="ghost" @click="viewLeads('小程序体验')">查看全部意向 ›</button>
       </div>
       <template v-if="tab === 0">
         <div v-if="admin" class="fastlane">
@@ -731,7 +763,7 @@ const actions = {
         <div class="between">
           <h2>学员档案</h2>
           <button v-if="admin" @click="show('新建档案')">＋ 新建学员或教练</button
-          ><input v-model="search" placeholder="姓名或编号" />
+          ><input v-model="search" :placeholder="admin ? '姓名、编号或手机尾号' : '姓名或编号'" />
         </div>
         <table>
           <tr>
@@ -744,8 +776,8 @@ const actions = {
           </tr>
           <tr v-for="x in members" :key="x.id">
             <td>
-              {{ x.name
-              }}<small v-if="admin && config.preview">{{
+              {{ x.name }}<small v-if="x.self_enrolled" class="joined">家长自助建档</small
+              ><small v-if="admin && config.preview">{{
                 x.guardian_tail ? ' · 监护人尾号 ' + x.guardian_tail : ' · 未登记手机号'
               }}</small>
             </td>
@@ -909,26 +941,47 @@ const actions = {
         <div class="card">
           <div class="between">
             <h2>体验跟进</h2>
+            <input aria-label="查找意向" v-model="leadSearch" placeholder="编号、手机号、场馆或姓名" />
+            <button v-if="leadSearch" class="ghost" @click="leadSearch = ''">清除筛选</button>
             <button @click="show('登记咨询')">＋ 新增咨询</button>
           </div>
-          <table>
+          <p class="lead-help">
+            访客登记显示为「咨询」，选了班次显示为「已预约」。购卡进度与体验签到分开记录。<button
+              class="plain"
+              @click="page(4)"
+            >
+              学员的时段意向在前台教务 ›
+            </button>
+          </p>
+          <p v-if="!visibleLeads.length" class="empty">
+            {{ leadSearch ? '没有匹配的记录，请清除筛选或核对编号。' : '还没有登记记录。' }}
+          </p>
+          <table v-else>
             <tr>
               <th>编号</th>
               <th>来源</th>
               <th>需求</th>
               <th>登记</th>
+              <th>学员与购卡</th>
               <th>跟进阶段</th>
             </tr>
-            <tr v-for="v in s.leads" :key="v.id">
+            <tr v-for="v in visibleLeads" :key="v.id">
               <td>T{{ v.id }}</td>
               <td>{{ v.source }}</td>
               <td>
-                {{ v.memo }}
+                {{ v.memo }}<small v-if="v.mobile"> · 尾号 {{ v.mobile.slice(-4) }}</small>
                 <button v-if="v.mobile" class="plain" @click="revealed = revealed === v.id ? 0 : v.id">
                   {{ revealed === v.id ? v.mobile : '查看联系电话' }}
                 </button>
               </td>
               <td>{{ stamp(v.created) }}</td>
+              <td>
+                <template v-if="v.kid"
+                  ><button class="plain" @click="show('学员详情', v.kid)">{{ name(v.kid) }} ›</button>
+                  <small>{{ v.purchased ? '已开卡' : '已建档' }}</small></template
+                >
+                <small v-else>未关联档案</small>
+              </td>
               <td>
                 <select
                   :disabled="v.stage === '已取消'"

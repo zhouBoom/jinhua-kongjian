@@ -534,3 +534,51 @@ uni-page-wrapper {
   }
 }
 /* #endif */
+.welcome-load {
+  min-height: 74vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+.welcome-sign {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #073d34;
+  font-size: 27px;
+  letter-spacing: 1px;
+  font-weight: 800;
+}
+.welcome-sign image {
+  width: 42px;
+  height: 39px;
+}
+.track-bar {
+  width: 162px;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 10px;
+  margin: 25px 0 15px;
+  background: #d6e7df;
+}
+.track-bar view {
+  height: 100%;
+  width: 42%;
+  border-radius: 10px;
+  background: #008268;
+  animation: jh-progress 1.25s ease-in-out infinite alternate;
+}
+.load-caption {
+  font-size: 13px;
+  color: #54736b;
+  letter-spacing: 1px;
+}
+@keyframes jh-progress {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(139%);
+  }
+}

@@ -862,3 +862,59 @@ tr.published small {
   margin: 6px 0;
   line-height: 1.6;
 }
+.lead-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 18px;
+  border: 1px solid #c7e4da;
+  background: #fff;
+  padding: 13px 18px;
+  border-radius: 15px;
+  margin: 0 0 16px;
+  color: #17423a;
+}
+.lead-preview span,
+.joined {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: 8px;
+  font-size: 12px;
+  background: #e3f6e9;
+  color: #086448;
+  margin-left: 8px;
+}
+.lead-preview .lead-latest {
+  background: none;
+  color: #096856;
+  padding: 6px 0;
+  text-align: left;
+  font-weight: 500;
+  white-space: normal;
+}
+.lead-preview .ghost {
+  margin-left: auto;
+}
+.lead-help {
+  font-size: 13px;
+  color: #55716c;
+  line-height: 1.65;
+}
+input[aria-label='查找意向'] {
+  width: min(100%, 260px);
+}
+.login-spin {
+  display: inline-block;
+  width: 16px;
+  height: 16px;
+  margin-right: 10px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: entryspin 0.8s linear infinite;
+}
+@keyframes entryspin {
+  to {
+    transform: rotate(360deg);
+  }
+}

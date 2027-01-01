@@ -1,3 +1,4 @@
+import { attachLead } from './visit.mjs'
 import { createHash, randomBytes } from 'node:crypto'
 import { invalid, transaction } from './domain.mjs'
 import { phoneKey } from './wechat.mjs'
@@ -47,19 +48,26 @@ export async function previewLogin(pool, visitor, phone, role, familyOnly) {
         key,
       )
     }
+    if (!coach && uid) {
+      const kids = await q('select kid from family where uid=$1 and revoked is not true', uid)
+      if (kids.length === 1) await attachLead({ q, one }, visitor, key, kids[0].kid)
+    }
     const token = randomBytes(32).toString('hex')
     const expires = new Date(Math.min(Date.parse(process.env.JH_PREVIEW_UNTIL), Date.now() + 8 * 3600000))
     await q(
-      'insert into sessions(token,uid,expires,visitor) values($1,$2,$3,$4)',
+      'insert into sessions(token,uid,expires,visitor,enroll_key,enroll_tail) values($1,$2,$3,$4,$5,$6)',
       hash(token),
       uid,
       expires,
       uid ? 'trial:roster:' + visitor : visitor,
+      uid ? null : key,
+      uid ? null : phone.slice(-4),
     )
     return {
       role: coach ? 'coach' : 'student',
       preview: true,
-      studentReady: !coach && !!uid,
+      studentReady: !coach,
+      canEnroll: !uid,
       hasCoach: !!staff,
       ...(uid ? { token } : { guestToken: token }),
     }

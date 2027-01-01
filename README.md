@@ -68,8 +68,24 @@ macOS 也可以双击仓库根目录的 `启动进化空间.command`。服务仅
 
 仅在独立的虚构数据环境设置 `JH_PREVIEW_MODE=roster`、`WX_PHONE_LIMIT=0`、`WX_CLOUD_PHONE=0` 和带时区的截止时间 `JH_PREVIEW_UNTIL`，并配置微信签名登录与号码匹配密钥。正式环境移除体验配置，清理临时会话。客户端入口仅在开发版与体验版显示，服务端依赖独立的环境开关、截止时间和一次性微信票据。微信票据只能证明访问者来自小程序，无法证明手机号归属。凡能打开体验版且知道登记号码的人都可以进入对应档案并操作，切勿接入真实儿童资料。
 
-- 馆长在「消息与设置 → 教练身份与登录」登记本人手机号，或在「学员管理 → 查看档案 → 监护人登录」填写监护人手机号。保存即生效，无默认体验号码。未登记号码只浏览访客页。馆长和前台入口仍需独立凭据。
+- 馆长在「消息与设置 → 教练身份与登录」登记本人手机号，或在「学员管理 → 查看档案 → 监护人登录」填写监护人手机号。保存即生效，无默认体验号码。新家庭可直接选卡并登录，无需先登记体验。馆长和前台入口仍需独立凭据。
 - 同一手机号可切换多个孩子。兼任教练时先进入教练工作台，点「学员入口」进入家庭。测试不会替换正式微信绑定，换号或解除后原会话失效。临时登录最长 8 小时且不晚于截止时间。
+
+### 新家庭自助购卡
+
+- 微信测试入口中点在售卡片 → 登录并选购 → 输入新的测试号码 → 填孩子昵称、年龄并授权 → 模拟购买。默认启蒙班，当天生效。也可先登录，选「保存并选卡」。已有学员沿用原档案。
+- 建档、家庭关联和首次开卡在同一事务中完成。仅使用服务端登录会话确定身份，号码由测试模式匹配或微信授权核验。价格、次数或有效期变化时需重新确认。正式支付尚未接入。
+- 馆长从「经营总览」或「学员管理」查看小程序体验意向与预约。自助建档时，最近一条待关联意向的微信访客与联系电话均匹配才关联。购卡状态和到馆进度分别显示。
+
+已有 PostgreSQL 环境先备份并执行以下增量更新，新库由 schema.sql 初始化。
+
+```sql
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS enroll_key text;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS enroll_tail text;
+ALTER TABLE sessions ADD COLUMN IF NOT EXISTS enroll_uid int REFERENCES users;
+ALTER TABLE lead ADD COLUMN IF NOT EXISTS kid int REFERENCES child;
+CREATE INDEX IF NOT EXISTS lead_kid ON lead(kid) WHERE kid IS NOT NULL;
+```
 
 ### 模拟购卡与卡种管理
 
