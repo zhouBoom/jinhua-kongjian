@@ -1,6 +1,13 @@
 <script setup>
 import Discover from '../../components/Discover.vue'
-import { onPullDownRefresh, onShow, onLoad, onShareAppMessage, onShareTimeline } from '@dcloudio/uni-app'
+import {
+  onHide,
+  onPullDownRefresh,
+  onShow,
+  onLoad,
+  onShareAppMessage,
+  onShareTimeline,
+} from '@dcloudio/uni-app'
 import { ref, computed, watch } from 'vue'
 import {
   lessonCounts,
@@ -33,6 +40,8 @@ const {
   load,
   pull,
   foreground,
+  pause,
+  activity,
   reload,
   bind,
   clock,
@@ -486,6 +495,7 @@ const info = ref(null),
   waiting = ref(false),
   problem = ref('')
 onPullDownRefresh(() => pull(refreshGuest))
+onHide(pause)
 onShow(() => foreground(refreshGuest))
 let requestSeq = 0
 async function refreshGuest(change) {
@@ -533,7 +543,7 @@ async function withdrawVisit() {
 }
 </script>
 <template>
-  <view class="screen">
+  <view class="screen" @touchstart="activity" @click="activity">
     <Discover
       v-if="unbound && info"
       :info="info"
@@ -637,7 +647,9 @@ async function withdrawVisit() {
       <view class="load-caption">{{ progress }}</view>
     </view>
     <view v-if="error" class="page-error" @click="boot()">{{ error }} · 点击重试</view>
-    <view v-if="error && !s" class="button ghost" @click="bind">备用方式 · 输入绑定码</view>
+    <view v-if="error && !s && !error.includes('云服务已暂停')" class="button ghost" @click="bind"
+      >备用方式 · 输入绑定码</view
+    >
     <template v-if="s">
       <view class="line"
         ><view class="flex tap student-profile" @click="open('切换学员')">

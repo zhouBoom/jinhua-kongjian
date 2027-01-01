@@ -195,11 +195,28 @@ async function call(path, data) {
   }
   // A gateway can return an HTML 503 before the instance starts. Never replay a POST.
   const request = () => fetch('/api/' + path, options)
-  let r = await request()
+  async function readResponse() {
+    const response = await request()
+    if ([402, 403, 503].includes(response.status)) {
+      const body = await response
+        .clone()
+        .json()
+        .catch(() => null)
+      if (
+        response.status === 402 ||
+        ['SERVICE_FORBIDDEN', 'ENV_ISOLATED', 'ENV_SUSPENDED', 'DATABASE_RESOURCE_ISOLATED'].includes(
+          body?.code,
+        )
+      )
+        throw Error('云服务已暂停，请在腾讯云开发控制台核对资源点余额和套餐状态')
+    }
+    return response
+  }
+  let r = await readResponse()
   if (!data && [502, 503, 504].includes(r.status)) {
     await new Promise((resolve) => setTimeout(resolve, 1500))
     if (options.headers.Authorization !== 'Bearer ' + token) throw Error('登录状态已变更，请刷新')
-    r = await request()
+    r = await readResponse()
   }
   if ([502, 503, 504].includes(r.status)) {
     throw Error(
@@ -254,6 +271,33 @@ async function load() {
     }
   }
   s.value = data
+  syncError.value = ''
+}
+const syncError = ref('')
+let lastActivity = 0,
+  syncing = false
+async function refreshState() {
+  if (!token || !s.value || syncing || pending.value || panel.value || document.hidden) return
+  syncing = true
+  try {
+    await load()
+  } catch (e) {
+    syncError.value = e.message
+    toast(e.message)
+  } finally {
+    syncing = false
+  }
+}
+function activity() {
+  const idle = Date.now() - lastActivity >= 120000
+  lastActivity = Date.now()
+  if (idle && !syncError.value) refreshState()
+}
+function visibility() {
+  if (!document.hidden) {
+    lastActivity = Date.now()
+    refreshState()
+  }
 }
 async function start() {
   if (connecting.value) return
@@ -269,9 +313,10 @@ async function start() {
     }
     await load()
     clearInterval(timer)
+    lastActivity = Date.now()
     timer = setInterval(() => {
-      if (!pending.value && !panel.value) load().catch((e) => toast(e.message))
-    }, 6000)
+      if (!syncError.value && Date.now() - lastActivity < 120000) refreshState()
+    }, 30000)
   } catch (e) {
     token = ''
     sessionStorage.removeItem('jh-admin')
@@ -281,8 +326,15 @@ async function start() {
     connecting.value = false
   }
 }
-onMounted(start)
-onUnmounted(() => clearInterval(timer))
+const listeners = { pointerdown: activity, keydown: activity, visibilitychange: visibility }
+onMounted(() => {
+  for (const [event, handler] of Object.entries(listeners)) document.addEventListener(event, handler)
+  start()
+})
+onUnmounted(() => {
+  clearInterval(timer)
+  for (const [event, handler] of Object.entries(listeners)) document.removeEventListener(event, handler)
+})
 async function logout() {
   await call('logout')
   clearInterval(timer)
@@ -572,7 +624,8 @@ const actions = {
         <template v-if="s.demo"
           ><a href="/student/" target="_blank">学员端 ↗</a><a href="/coach/" target="_blank">教练端 ↗</a
           ><button class="ghost" @click="show('模拟时间')">模拟 {{ hm(s.now) }}</button></template
-        ><button class="ghost" @click="load">刷新</button><button class="plain" @click="logout">退出</button>
+        ><button class="ghost" @click="refreshState">刷新</button
+        ><button class="plain" @click="logout">退出</button>
       </div>
     </header>
     <aside>
@@ -594,7 +647,7 @@ const actions = {
           <p>
             {{ [0, 1, 4].includes(tab) ? day : s.today }}　/　{{
               s.demo ? '本地联调 · 虚构数据' : '平凉两馆'
-            }}　·　每 6 秒刷新
+            }}　·　{{ syncError || '操作期间每 30 秒刷新' }}
           </p>
         </div>
         <div v-if="[0, 1, 4].includes(tab)" class="flex filters">

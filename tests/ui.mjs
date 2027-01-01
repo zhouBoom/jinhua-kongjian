@@ -51,6 +51,61 @@ export default async function ui(app, pool) {
   }
   try {
     if (!process.argv.includes('--journey')) {
+      await check('三端活跃时按需同步，闲置两分钟暂停，再次操作恢复', async () => {
+        for (const path of ['/student/', '/coach/', '/']) {
+          const p = await browser.newPage()
+          p.setDefaultTimeout(4800)
+          await p.clock.install()
+          let reads = 0
+          p.on('response', (r) => {
+            if (r.url().includes('/api/state') && r.ok()) reads++
+          })
+          await p.goto(root + path)
+          const web = path === '/'
+          await p
+            .locator(web ? '.fastlane' : '.screen .brand')
+            .first()
+            .waitFor()
+          assert.ok(reads > 0)
+          const first = reads
+          const next = () => p.waitForResponse((r) => r.url().includes('/api/state') && r.ok())
+          await Promise.all([next(), p.clock.fastForward(31000)])
+          await p.clock.fastForward(121000)
+          await p.clock.fastForward(60000)
+          assert.equal(reads, first + 1)
+          await Promise.all([
+            next(),
+            p
+              .locator(web ? 'main' : '.screen')
+              .first()
+              .dispatchEvent(web ? 'pointerdown' : 'click'),
+          ])
+          assert.equal(reads, first + 2)
+          await p.close()
+        }
+      })
+      await check('云托管隔离时三端提示暂停，停止自动重试和备用绑定', async () => {
+        for (const path of ['/student/', '/coach/', '/']) {
+          const p = await browser.newPage()
+          p.setDefaultTimeout(3500)
+          let reads = 0
+          await p.route('**/api/config', (r) => {
+            reads++
+            return r.fulfill({
+              status: 503,
+              json: { code: 'SERVICE_FORBIDDEN', message: 'Your server is isolated.' },
+            })
+          })
+          await p.goto(root + path)
+          await p
+            .getByText(/云服务已暂停/)
+            .first()
+            .waitFor()
+          assert.equal(reads, 1)
+          assert.equal(await p.getByText(/输入.*绑定码/).count(), 0)
+          await p.close()
+        }
+      })
       await check('后台读取遇到网关 503 自动重试，提交遇到 503 不重发', async () => {
         const p = await browser.newPage()
         p.setDefaultTimeout(6500)

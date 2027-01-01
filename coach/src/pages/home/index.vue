@@ -1,5 +1,5 @@
 <script setup>
-import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
+import { onHide, onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import { ref, computed } from 'vue'
 import {
   lessonCounts,
@@ -30,10 +30,13 @@ const {
   boot,
   pull,
   foreground,
+  pause,
+  activity,
   bind,
   clock,
 } = useMobile('coach')
 onPullDownRefresh(() => pull())
+onHide(pause)
 onShow(() => foreground())
 const unified = import.meta.env.VITE_UNIFIED === 'true'
 const enterStudent = () => uni.reLaunch({ url: '/pages/home/index?family=1' })
@@ -162,7 +165,7 @@ async function publish(flag) {
 }
 </script>
 <template>
-  <view class="screen">
+  <view class="screen" @touchstart="activity" @click="activity">
     <view v-if="s || error" class="line brand"
       ><view class="flex brand-name"
         ><image src="/static/mark.svg" />进化空间 <text v-if="!unified" class="sub">教练工作台</text></view
@@ -179,7 +182,7 @@ async function publish(flag) {
     </view>
 
     <view v-if="error" class="page-error" @click="boot()">{{ error }} · 重试</view>
-    <view v-if="error" class="button" @click="bind">输入教练绑定码</view>
+    <view v-if="error && !error.includes('云服务已暂停')" class="button" @click="bind">输入教练绑定码</view>
     <template v-if="s">
       <template v-if="tab === 0">
         <view class="line" @click="swap"

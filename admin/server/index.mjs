@@ -231,13 +231,10 @@ export async function server(pool, demo = false) {
   app.post('/api/enroll', { config: { rateLimit: { max: 12, timeWindow: 60000 } } }, (req) =>
     enroll(pool, getToken(req), req.body, mockPurchase),
   )
-  const auth = async (req) => {
-    const {
-      rows: [user],
-    } = await pool.query(
-      `select u.id,u.name,u.role,coalesce(s.visitor like 'trial:%',false) as preview, s.visitor like 'trial:roster:%' as roster from users u join sessions s on s.uid=u.id where token=$1 and expires>now() and active`,
-      [getToken(req)],
-    )
+  const auth = async (req, db) => {
+    const sql = `select u.id,u.name,u.role,coalesce(s.visitor like 'trial:%',false) as preview, s.visitor like 'trial:roster:%' as roster from users u join sessions s on s.uid=u.id where token=$1 and expires>now() and active`
+    const token = getToken(req)
+    const user = db ? await db.one(sql, token) : (await pool.query(sql, [token])).rows[0]
     invalid(user, '登录已过期', 401)
     if (user.preview) invalid(user.roster && previewEnabled(), '登录已过期', 401)
     delete user.roster
@@ -351,12 +348,17 @@ export async function server(pool, demo = false) {
       return { code, id }
     })
   })
+  // One cloud snapshot covers authorization, due tasks and the response.
+  // Do not skip the next tick if the transaction fails to commit.
+  let lastTick = 0
   app.get('/api/state', async (req) => {
-    const u = await auth(req)
-    return transaction(
+    const due = !!pool.cloudTrial && Date.now() - lastTick >= 30000
+    const result = await transaction(
       pool,
       async (db) => {
+        const u = await auth(req, db)
         await assertPreviewSession(db, u, getToken(req))
+        if (due) await (await domain(db, demo)).tick()
         const state = await (
           await domain(db, demo, u, mockPurchase(u))
         ).state(req.query.kid ? Number(req.query.kid) : undefined)
@@ -372,8 +374,10 @@ export async function server(pool, demo = false) {
         }
         return state
       },
-      false,
+      due,
     )
+    if (due) lastTick = Date.now()
+    return result
   })
   app.post('/api/action', async (req) => {
     const u = await auth(req),
@@ -428,18 +432,7 @@ export async function server(pool, demo = false) {
     })
   })
   const run = () => transaction(pool, async (db) => (await domain(db, demo)).tick())
-  // A scaled-to-zero trial has no continuous worker. Run time-based
-  // transitions on demand and avoid keeping the shared database busy.
-  if (pool.cloudTrial) {
-    let last = 0
-    app.addHook('preHandler', async (req) => {
-      if (req.url.startsWith('/api/state') && req.headers.authorization && Date.now() - last >= 30000) {
-        await auth(req)
-        await run()
-        last = Date.now()
-      }
-    })
-  } else {
+  if (!pool.cloudTrial) {
     const timer = setInterval(() => run().catch((e) => console.error('scheduler', e.code)), 30000)
     timer.unref()
     app.addHook('onClose', async () => clearInterval(timer))

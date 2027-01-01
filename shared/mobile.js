@@ -102,7 +102,17 @@ export function useMobile(role) {
       ...(data ? { 'Content-Type': 'application/json' } : {}),
     }
     function result(r) {
-      if (r.statusCode !== 200) throw Error(r.data?.error || '服务异常')
+      if (r.statusCode !== 200) {
+        const code = r.data?.code
+        if (
+          r.statusCode === 402 ||
+          ['SERVICE_FORBIDDEN', 'ENV_SUSPENDED', 'ENV_ISOLATED', 'DATABASE_RESOURCE_ISOLATED'].includes(code)
+        )
+          throw Error('场馆云服务已暂停，请联系场馆管理员恢复服务')
+        if (data && path !== 'login' && r.statusCode >= 500)
+          throw Error('提交结果未确认，请先刷新核对，勿重复提交')
+        throw Error(r.data?.error || '场馆服务暂时无法连接，请稍后重试')
+      }
       return r.data
     }
     // #ifdef MP-WEIXIN
@@ -270,18 +280,33 @@ export function useMobile(role) {
     resume()
   }
   let refreshing = false
+  // Limit background reads even when a device is left on the class list.
+  let visible = true,
+    lastActivity = 0
+  function pause() {
+    visible = false
+    clearInterval(timer)
+  }
+  function activity() {
+    if (!visible || disposed || !s.value) return
+    const idle = Date.now() - lastActivity >= 120000
+    lastActivity = Date.now()
+    if (idle && !panel.value && !error.value) {
+      resume()
+      reload()
+    }
+  }
   function resume() {
+    clearInterval(timer)
+    if (!visible || disposed || !s.value) return
+    lastActivity = Date.now()
     timer = setInterval(() => {
-      if (!busy.value && !panel.value && !refreshing)
-        load().catch((e) => {
-          if (e.message === '登录已过期') {
-            clearInterval(timer)
-            s.value = null
-            token = previewNumber = ''
-          }
-          error.value = e.message
-        })
-    }, 5000)
+      if (!visible || Date.now() - lastActivity >= 120000 || error.value || !s.value) {
+        clearInterval(timer)
+        return
+      }
+      if (!panel.value) reload()
+    }, 30000)
   }
   async function send(action, msg = '已更新', stay = false) {
     if (busy.value) return false
@@ -332,11 +357,14 @@ export function useMobile(role) {
   async function pull(guest) {
     try {
       await reload(guest)
+      if (s.value && !error.value) resume()
     } finally {
       uni.stopPullDownRefresh()
     }
   }
   function foreground(guest) {
+    visible = true
+    if (s.value) resume()
     if (token && !panel.value) return reload(guest)
   }
   function bind() {
@@ -406,6 +434,8 @@ export function useMobile(role) {
     reload,
     pull,
     foreground,
+    activity,
+    pause,
     load,
     clock,
     bind,
