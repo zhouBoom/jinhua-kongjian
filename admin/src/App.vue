@@ -156,15 +156,34 @@ function toast(t) {
   hide = setTimeout(() => (msg.value = ''), 3600)
 }
 async function call(path, data) {
-  const r = await fetch('/api/' + path, {
+  const options = {
     method: data ? 'POST' : 'GET',
     headers: {
       Authorization: 'Bearer ' + token,
       ...(data ? { 'Content-Type': 'application/json', 'Idempotency-Key': crypto.randomUUID() } : {}),
     },
     body: data ? JSON.stringify(data) : undefined,
+  }
+  // A gateway can return an HTML 503 before the instance starts. Never replay a POST.
+  const request = () => fetch('/api/' + path, options)
+  let r = await request()
+  if (!data && [502, 503, 504].includes(r.status)) {
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    if (options.headers.Authorization !== 'Bearer ' + token) throw Error('登录状态已变更，请刷新')
+    r = await request()
+  }
+  if ([502, 503, 504].includes(r.status)) {
+    throw Error(
+      !data
+        ? '服务暂时不可用，请稍后刷新'
+        : path === 'login'
+          ? '暂时无法登录，请稍后重试'
+          : '提交结果未确认，请先刷新核对，勿重复提交',
+    )
+  }
+  const json = await r.json().catch(() => {
+    throw Error('服务响应异常，请刷新后核对')
   })
-  const json = await r.json()
   if (!r.ok) {
     if (r.status === 401) {
       s.value = null

@@ -30,6 +30,25 @@ export default async function ui(app, pool) {
   }
   try {
     if (!process.argv.includes('--journey')) {
+      await check('后台读取遇到网关 503 自动重试，提交遇到 503 不重发', async () => {
+        const p = await browser.newPage()
+        p.setDefaultTimeout(6500)
+        let reads = 0,
+          writes = 0
+        const unavailable = { status: 503, contentType: 'text/html', body: '<h1>503</h1>' }
+        await p.route('**/api/config', (r) => (++reads === 1 ? r.fulfill(unavailable) : r.continue()))
+        await p.route('**/api/action', (r) => {
+          writes++
+          return r.fulfill(unavailable)
+        })
+        await p.goto(root)
+        await p.locator('.fastlane').getByText('新建班次').click()
+        assert.equal(reads, 2)
+        await exact(p, '检查冲突并发布').click()
+        await p.locator('section [role=alert]').filter({ hasText: '勿重复提交' }).waitFor()
+        assert.equal(writes, 1)
+        await p.close()
+      })
       await check('后台登录页可在桌面与手机使用，密码可切换显示', async () => {
         const p = await browser.newPage({ viewport: { width: 1440, height: 900 } })
         p.setDefaultTimeout(4000)

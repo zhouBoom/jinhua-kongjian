@@ -464,9 +464,13 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
         max: 8,
         connectionTimeoutMillis: 5000,
       })
-  await pool.query('select 1 from users limit 1')
+  // Allow the trial login page to load while the in-memory copy synchronizes.
+  // Health checks and all authenticated operations still wait for the real database.
+  const warmup = () => pool.query('select 1 from users limit 1')
+  if (!pool.cloudTrial) await warmup()
   const app = await server(pool)
   await app.listen({ host: '0.0.0.0', port: Number(process.env.PORT || 8080) })
+  if (pool.cloudTrial) warmup().catch((e) => console.warn('initial database sync failed', e.code || e.name))
   process.once('SIGTERM', async () => {
     await app.close()
     await pool.end()
