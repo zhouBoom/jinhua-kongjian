@@ -3,7 +3,6 @@ import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import vm from 'node:vm'
-import { phoneKey } from '../admin/server/wechat.mjs'
 
 // Exercise the deployed cloud handler with a simulated WeChat runtime and the real API/database.
 export async function phoneFlow({ official, post, admin, student }) {
@@ -124,24 +123,18 @@ export async function phoneFlow({ official, post, admin, student }) {
     OPENID = 'preview-owner'
     const preview = (previewPhone, extra = {}, status) =>
       login({}, { preview: true, previewPhone, ...extra }, status)
-    const teacherNumber = '13900000001',
-      testNumber = '13900000002'
+    const teacherNumber = '13900002811',
+      testNumber = '13900002812'
     const staff = await post(official, 'staff-access', { name: '测试教练', phone: teacherNumber }, admin)
     const testKid = await save({ ...child, phone: testNumber })
-    const group = {
-      coach: staff.id,
-      kid: testKid.id,
-      coachKey: phoneKey(teacherNumber, false),
-      kidKey: phoneKey(testNumber, false),
-      kids: [testKid.id],
-      lessons: [1],
-    }
     env.JH_PREVIEW_UNTIL = new Date(Date.now() + 60000).toISOString()
     env.WX_PHONE_LIMIT = '0'
     env.WX_CLOUD_PHONE = '0'
-    delete env.JH_PREVIEW_GROUP
+    delete env.JH_PREVIEW_MODE
     await preview(teacherNumber, {}, 403)
-    env.JH_PREVIEW_GROUP = JSON.stringify(group)
+    env.JH_PREVIEW_MODE = 'roster'
+    assert.equal((await official.inject({ url: '/api/config' })).json().preview, true)
+    await post(official, 'login', { role: 'auto', preview: true, previewPhone: teacherNumber }, null, 401)
     assert((await preview()).preview)
     await preview('invalid', {}, 400)
     assert.equal((await preview(teacherNumber)).role, 'coach')
@@ -155,34 +148,80 @@ export async function phoneFlow({ official, post, admin, student }) {
       (await state(linked.token)).children.map((x) => x.id),
       [testKid.id],
     )
-    const visible = (await state(linked.token)).lessons
-    const publicLesson = visible.find((l) => l.state === 'view' && l.level === '启蒙')
-    assert(publicLesson)
-    assert(!JSON.stringify(visible).includes('不对外展示'))
-    assert(!publicLesson.coach && !publicLesson.zone)
-    assert(!(await state(c.token)).lessons.some((l) => l.id === publicLesson.id))
-    await post(official, 'action', { op: 'book', lid: publicLesson.id, kid: testKid.id }, linked.token, 403)
-    for (const other of [phone, '13900000123', '13900000999']) {
-      const g = await preview(other)
-      assert(g.guestToken && !g.token && !g.studentReady && !g.hasCoach)
-      await state(g.guestToken, 401)
-    }
-    await preview('13900000123', { role: 'coach' }, 403)
+    const guest = await preview('13900000999')
+    assert(guest.guestToken && !guest.token && !guest.studentReady && !guest.hasCoach)
+    await state(guest.guestToken, 401)
+    const discover = async () =>
+      (
+        await official.inject({
+          url: '/api/discover',
+          headers: { authorization: 'Bearer ' + guest.guestToken },
+        })
+      ).json()
+    const before = await discover()
+    const when = new Date(before.today)
+    when.setUTCDate(when.getUTCDate() + 2)
+    if (when.getUTCDay() === 1) when.setUTCDate(when.getUTCDate() + 1)
+    const published = await post(
+      official,
+      'action',
+      {
+        op: 'schedule',
+        gym: '新馆',
+        level: '基础',
+        coach: staff.id,
+        start: when.toISOString().slice(0, 10),
+        time: '08:00',
+        cap: 6,
+        duration: 60,
+        memo: '新班次联动',
+      },
+      admin,
+    )
+    const lesson = (x) => x.id === published.id
+    assert(!before.lessons.some(lesson))
+    assert((await discover()).lessons.some(lesson))
+    assert.equal((await state(linked.token)).lessons.find(lesson).topic, '新班次联动')
+    const own = (await state(c.token)).lessons
+    assert(own.some(lesson) && own.every((l) => l.coach === staff.id))
+    const otherCoach = await preview('13900000123')
+    assert.equal(otherCoach.role, 'coach')
+    assert(!(await state(otherCoach.token)).lessons.some(lesson))
+    await post(official, 'action', { op: 'inspect', lid: published.id }, otherCoach.token, 403)
+    await post(official, 'action', { op: 'inspect', lid: published.id }, c.token)
+    await post(official, 'action', { op: 'book', lid: published.id, kid: id }, linked.token, 403)
+    assert.deepEqual(
+      (await state((await preview('13900000123', { familyOnly: true })).token)).children.map((x) => x.id),
+      [sibling.id],
+    )
+    assert.equal((await state((await preview(phone)).token)).kid, id)
+    assert.equal((await login()).role, 'student')
+    await preview(testNumber, { role: 'coach' }, 403)
     await preview(teacherNumber, { preview: false }, 403)
-    await post(official, 'action', { op: 'inspect', lid: 2 }, c.token, 403)
-    await post(official, 'action', { op: 'book', lid: 2, kid: testKid.id }, linked.token, 403)
-    await save({ ...child, phone: testNumber })
-    assert.equal((await state(linked.token)).children.length, 1)
-    await save({ kid: testKid.id, revoke: true })
+    const secondKid = await save({ ...child, phone: testNumber })
+    assert.deepEqual(
+      (await state((await preview(testNumber)).token)).children.map((x) => x.id),
+      [testKid.id, secondKid.id],
+    )
+    await save({ kid: testKid.id, phone: '13900002813' })
     await state(linked.token, 401)
+    assert.equal((await state((await preview(testNumber)).token)).kid, secondKid.id)
+    await save({ kid: secondKid.id, revoke: true })
     assert((await preview(testNumber)).guestToken)
-    env.JH_PREVIEW_UNTIL = new Date(Date.now() - 1).toISOString()
-    await preview(teacherNumber, {}, 403)
+    await post(official, 'staff-access', { coach: staff.id, phone: '13900002814' }, admin)
     await state(c.token, 401)
-    console.log('✓ 多微信体验、指定测试账号、普通教练及学员隔离、同号不串户、换号撤权和到期关闭')
+    assert((await preview(teacherNumber)).guestToken)
+    const replaced = await preview('13900002814')
+    assert((await state(replaced.token)).lessons.some(lesson))
+    await post(official, 'staff-access', { coach: staff.id, revoke: true }, admin)
+    await state(replaced.token, 401)
+    env.JH_PREVIEW_UNTIL = new Date(Date.now() - 1).toISOString()
+    await preview('13900000123', {}, 403)
+    await state(otherCoach.token, 401)
+    console.log('✓ 后台登记即登录、同号多孩、双身份、跨户隔离、发布后访客学员教练同步、换号撤权、到期关闭')
   } finally {
     for (const key of [
-      'JH_PREVIEW_GROUP',
+      'JH_PREVIEW_MODE',
       'JH_PREVIEW_UNTIL',
       'JH_LOGIN_KEY',
       'JH_MINI_ID',

@@ -1,6 +1,19 @@
 <script setup>
+import { onPullDownRefresh, onShow } from '@dcloudio/uni-app'
 import { ref, computed } from 'vue'
-import { useMobile, date, hm, ms, stamp, pic, slots, sub, toast, ask } from '../../../../shared/mobile'
+import {
+  lessonCounts,
+  useMobile,
+  date,
+  hm,
+  ms,
+  stamp,
+  pic,
+  slots,
+  sub,
+  toast,
+  ask,
+} from '../../../../shared/mobile'
 const {
   s,
   preview,
@@ -15,10 +28,13 @@ const {
   send,
   nav,
   boot,
-  reload,
+  pull,
+  foreground,
   bind,
   clock,
 } = useMobile('coach')
+onPullDownRefresh(() => pull())
+onShow(() => foreground())
 const unified = import.meta.env.VITE_UNIFIED === 'true'
 const enterStudent = () => uni.reLaunch({ url: '/pages/home/index?family=1' })
 const tabs = ['工作台', '点名', '反馈', '待办'],
@@ -28,6 +44,7 @@ const current = ref(null),
   ok = ref([]),
   observation = ref(''),
   next = ref('')
+const counts = computed(() => lessonCounts(lessons.value))
 const list = computed(() => lessons.value.filter((l) => date(l.starts) === day.value))
 const monday = computed(() => new Date(day.value).getUTCDay() === 1)
 const nextDate = computed(() =>
@@ -152,9 +169,9 @@ async function publish(flag) {
       ><view v-if="s || unified" class="flex"
         ><text v-if="preview" class="link" @click="switchNumber">切换号码</text
         ><text v-if="unified" class="link" @click="enterStudent">学员入口</text
-        ><text v-if="s && s.demo" class="time tap" @click="clock">模拟 {{ hm(s.now) }}</text
-        ><image v-if="s" class="ic tap" src="/static/RefreshCw.svg" @click="reload" /></view
-    ></view>
+        ><text v-if="s && s.demo" class="time tap" @click="clock">模拟 {{ hm(s.now) }}</text></view
+      ></view
+    >
     <view v-if="!s && !error" class="card">正在加载教练工作台…</view>
     <view v-if="error" class="page-error" @click="boot()">{{ error }} · 重试</view>
     <view v-if="error" class="button" @click="bind">输入教练绑定码</view>
@@ -194,12 +211,11 @@ async function publish(flag) {
             class="day"
             :class="{ selected: d.day === day }"
             @click="day = d.day"
-            >周{{ d.w }}<text class="num">{{ d.n }}</text></view
+            >周{{ d.w }}<text class="num">{{ d.n }}</text
+            ><text class="day-count">{{ counts[d.day] ? counts[d.day] + '节' : '—' }}</text></view
           ></view
         >
-        <view v-if="s.user.preview" class="tip"
-          >仅显示分配给本账号的测试班次。其他教练的课请在后台查看。</view
-        >
+        <view v-if="s.user.preview" class="tip">这里显示你在两馆的排课。下拉可同步最新班次。</view>
         <view v-if="!list.length" class="empty"
           >{{ monday ? '周一休馆' : '当天没有分配给你的班次' }}
           <view v-if="nextDate" class="link pad" style="justify-content: center" @click="day = nextDate.day"

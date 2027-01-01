@@ -9,6 +9,27 @@ export default async function ui(app, pool) {
     await page.locator('uni-toast, .uni-toast, .snack').first().waitFor({ state: 'hidden', timeout: 5000 })
     await page.screenshot({ path: process.env.JH_SHOTS + '/' + name + '.png' })
   }
+  // Exercise the actual pull gesture, including uni-app's refresh controller.
+  const refresh = async (p, path = '/api/state') => {
+    await p.evaluate(() => window.scrollTo(0, 0))
+    await p.waitForFunction(
+      () => !document.querySelector('[class*="uni-page-refresh--"]') && window.scrollY === 0,
+    )
+    const session = await p.context().newCDPSession(p)
+    const response = p.waitForResponse((r) => r.url().includes(path), { timeout: 2500 })
+    try {
+      for (const y of [105, 145, 220, 310, 405, 525, 0]) {
+        await session.send('Input.dispatchTouchEvent', {
+          type: y === 105 ? 'touchStart' : y ? 'touchMove' : 'touchEnd',
+          touchPoints: y ? [{ x: 164, y }] : [],
+        })
+      }
+      assert.ok((await response).ok())
+      await p.waitForFunction(() => !document.querySelector('[class*="uni-page-refresh--"]'))
+    } finally {
+      await session.detach()
+    }
+  }
   const errors = []
   const check = async (title, run) => {
     try {
@@ -111,6 +132,9 @@ export default async function ui(app, pool) {
         })
         await p.goto(root + '/student/')
         await p.locator('.bottom').getByText('微信手机号一键登录').waitFor()
+        info.lessons[0].available = 1
+        await refresh(p, '/api/discover')
+        await p.locator('.discover .session').filter({ hasText: '余 1 席' }).waitFor()
         assert.equal(await p.getByText('输入绑定码', { exact: false }).count(), 0)
         await p.locator('.dock').getByText('我的').click()
         await p.locator('.backup').waitFor()
@@ -161,7 +185,7 @@ export default async function ui(app, pool) {
         await field.pressSequentially('13900000009', { delay: 60 })
         assert.equal(await field.inputValue(), '13900000009')
         await exact(p, '进入进化空间').click()
-        await exact(p, '非测试号码，已进入访客模式').waitFor()
+        await exact(p, '号码未登记，已进入访客模式').waitFor()
         await p.locator('.bottom').getByText('手机号登录').click()
         await field.waitFor()
         assert.equal(await field.inputValue(), '')
@@ -372,14 +396,9 @@ export default async function ui(app, pool) {
       })
     } else {
       const click = (p, t) => exact(p, t).click()
-      const refresh = async (p) => {
-        const response = p.waitForResponse((r) => r.url().includes('/api/state'))
-        await p.locator('.brand .tap').last().click()
-        assert.ok((await response).ok())
-      }
       const confirm = (p) => p.locator('uni-modal .uni-modal__btn_primary').click()
       const cardAt = (p, time) => p.locator('.card').filter({ hasText: time }).first()
-      await check('测试学员看见其他教练公开课，切换筛选后能找回，刷新后只可查看', async () => {
+      await check('学员下拉刷新保留已选日期与场馆，新发布的进阶课显示等级限制', async () => {
         const p = await browser.newPage({ viewport: { width: 375, height: 780 } })
         p.setDefaultTimeout(4500)
         await p.route('**/api/state*', async (route) => {
@@ -387,31 +406,47 @@ export default async function ui(app, pool) {
           const state = await response.json()
           state.user.preview = true
           state.lessons.push({
+            id: 998,
+            gym: '新馆',
+            level: '进阶',
+            duration: 60,
+            starts: '2027-03-10T05:30:00Z',
+            topic: '刚开课',
+            teacher: '新教练',
+            cap: 5,
+            n: 0,
+            waiting: 0,
+            state: 'open',
+          })
+          state.lessons.push({
             id: 999,
             gym: '新馆',
             level: '进阶',
             duration: 60,
             starts: '2027-03-11T08:20:00Z',
-            topic: '公开课表',
-            teacher: '仅供浏览',
+            topic: '新发进阶课',
+            teacher: '新教练',
             cap: 5,
             n: 0,
             waiting: 0,
-            state: 'view',
+            state: 'open',
           })
           await route.fulfill({ response, json: state })
         })
         await p.goto(root + '/student/')
         await click(p.locator('.tabs'), '约课')
+        await p.locator('.card').filter({ hasText: '刚开课' }).filter({ hasText: '上课中' }).waitFor()
         await p.locator('.day').nth(1).click()
         const lesson = cardAt(p, '16:20')
-        await lesson.filter({ hasText: '仅供浏览' }).waitFor()
+        await lesson.filter({ hasText: '新发进阶课' }).waitFor()
+        await p.locator('.chip').filter({ hasText: '新馆' }).click()
         await click(p, '所有等级')
         await lesson.waitFor({ state: 'hidden' })
         await click(p, '查看全部')
         await refresh(p)
+        await p.locator('.chip.selected').filter({ hasText: '新馆' }).waitFor()
         await lesson.click()
-        await p.locator('.sheet').filter({ hasText: '测试账号只可预约指定测试班次' }).waitFor()
+        await p.locator('.sheet').filter({ hasText: '不能直接预约进阶班' }).waitFor()
         assert.equal(await p.locator('.sheet').getByText('确认预约').count(), 0)
         await p.close()
       })

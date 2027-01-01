@@ -158,10 +158,6 @@
   color: #60736e;
   font-weight: 500;
 }
-.reload {
-  width: 14px;
-  height: 14px;
-}
 .passes,
 .sites {
   gap: 11px;
@@ -251,6 +247,11 @@
   font-size: 17px;
   font-weight: 700;
   color: #153b30;
+}
+.dates .day-count {
+  font-size: 10px;
+  font-weight: 500;
+  color: inherit;
 }
 .dates .on,
 .segments .on,

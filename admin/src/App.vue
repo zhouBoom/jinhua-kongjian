@@ -334,7 +334,9 @@ async function guardianAccess(kid = null, revoke = false) {
             label +
             ' 的监护人手机号为 ' +
             f.mobile +
-            '？授权后可查看孩子的课卡与记录。换号会解除原手机号关联。',
+            (config.value.preview
+              ? '？体验期间知道该号码的人都能查看孩子的课卡与记录，请仅使用测试资料。'
+              : '？授权后可查看孩子的课卡与记录。换号会解除原手机号关联。'),
     )
   )
     return
@@ -344,7 +346,13 @@ async function guardianAccess(kid = null, revoke = false) {
     panel.value = ''
     delete f.mobile
     await load()
-    toast(revoke ? '已解除手机号关联' : '已保存，家长可用微信手机号登录')
+    toast(
+      revoke
+        ? '已解除手机号关联'
+        : config.value.preview
+          ? '已保存，输入监护人手机号即可测试登录'
+          : '已保存，家长可用微信手机号登录',
+    )
   } catch (e) {
     toast(e.message)
   } finally {
@@ -358,7 +366,13 @@ async function staffAccess(coach, revoke = false) {
     !confirm(
       revoke
         ? '解除 ' + label + ' 的微信、手机号和登录权限？排课记录将保留。'
-        : '确认 ' + label + ' 的号码为 ' + f.mobile + '？已有微信和绑定码将失效。',
+        : '确认 ' +
+            label +
+            ' 的号码为 ' +
+            f.mobile +
+            (config.value.preview
+              ? '？体验期间知道该号码的人都能进入教练端。换号会解除原微信关联。'
+              : '？已有微信和绑定码将失效。'),
     )
   )
     return
@@ -371,9 +385,11 @@ async function staffAccess(coach, revoke = false) {
     toast(
       revoke
         ? '教练登录权限已解除'
-        : config.value.phone
-          ? '已保存，教练可验证手机号登录'
-          : '已保存，体验登录仅限指定测试账号',
+        : config.value.preview
+          ? '已保存，输入教练手机号即可测试登录'
+          : config.value.phone
+            ? '已保存，教练可验证手机号登录'
+            : '已保存，当前未开启手机号登录',
     )
   } catch (e) {
     toast(e.message)
@@ -710,7 +726,12 @@ const actions = {
             <th>操作</th>
           </tr>
           <tr v-for="x in members" :key="x.id">
-            <td>{{ x.name }}</td>
+            <td>
+              {{ x.name
+              }}<small v-if="admin && config.preview">{{
+                x.guardian_tail ? ' · 监护人尾号 ' + x.guardian_tail : ' · 未登记手机号'
+              }}</small>
+            </td>
             <td>P{{ String(x.id).padStart(2, '0') }}</td>
             <td>{{ x.level }}班</td>
             <td>{{ sku(cards(x.id).at(-1)?.sku) }}</td>
@@ -912,13 +933,18 @@ const actions = {
             <button @click="show('设置教练手机号')">新增教练</button>
           </div>
           <p>
-            {{ config.phone ? '微信手机号验证已开启' : '微信手机号核验关闭，测试账号可用登记号码登录' }} ·
-            换号后需重新验证。
+            {{
+              config.preview
+                ? '测试期免验证码。知道登记号码的人可进入对应档案，仅使用测试资料。'
+                : config.phone
+                  ? '微信手机号验证已开启，换号后需重新验证。'
+                  : '手机号核验已关闭，可使用备用绑定码。'
+            }}
           </p>
           <div class="row" v-for="u in s.staff" :key="u.id">
             <b>{{ u.name }}</b><span
               >{{ u.phone_tail ? '尾号 ' + u.phone_tail : '未设手机号' }} ·
-              {{ u.bound ? '微信已绑定' : '未登录' }}</span
+              {{ config.preview && u.phone_tail ? '可测试登录' : u.bound ? '微信已绑定' : '未登录' }}</span
             >
             <button class="ghost" @click="show('设置教练手机号', u.id)">
               {{ u.phone_tail ? '换号' : '设置手机号' }}
@@ -964,7 +990,7 @@ const actions = {
           <h2 v-if="selected">{{ coach(selected) }}</h2>
           <label v-else>教练姓名<input v-model.trim="f.name" required maxlength="24" /></label>
           <label
-            >本人微信验证的手机号<input
+            >教练本人手机号<input
               required
               type="tel"
               pattern="1[3-9][0-9]{9}"
@@ -1005,7 +1031,7 @@ const actions = {
               required
               maxlength="11"
               pattern="1[3-9][0-9]{9}"
-              placeholder="微信授权时使用的手机号"
+              placeholder="请输入 11 位手机号"
           /></label>
           <label><input type="checkbox" v-model="f.backup" />暂不登记手机号，使用备用绑定码</label>
           <button :disabled="pending">{{ f.backup ? '建档并生成备用码' : '保存档案' }}</button>
@@ -1048,7 +1074,7 @@ const actions = {
             <p>
               {{
                 l.duration === 60
-                  ? '学员默认筛选同等级课程，切换到「所有等级」可查看其他班型。'
+                  ? '学员可在「约课」下拉更新，选择当天和「两馆」「所有等级」。只有同级学员能预约。'
                   : '90 分钟课不支持 60 分钟课卡预约。'
               }}教练仅看到自己的排课。
             </p>
@@ -1083,7 +1109,11 @@ const actions = {
                 selectedChild?.guardian_tail
                   ? '尾号 ' +
                     selectedChild.guardian_tail +
-                    (selectedChild.phone_bound ? ' · 已关联微信' : ' · 待微信验证')
+                    (config.preview
+                      ? ' · 可测试登录'
+                      : selectedChild.phone_bound
+                        ? ' · 已关联微信'
+                        : ' · 待微信验证')
                   : '尚未登记手机号'
               }}
             </p>

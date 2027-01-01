@@ -3,7 +3,9 @@
     {
       "path": "pages/home/index",
       "style": {
-        "navigationBarTitleText": "进化空间"
+        "navigationBarTitleText": "进化空间",
+        "enablePullDownRefresh": true,
+        "backgroundTextStyle": "dark"
       }
     }
   ],

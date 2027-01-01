@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
-import { date, stamp, slots, toast, ask } from '../../../shared/mobile'
+import { lessonCounts, date, stamp, slots, toast, ask } from '../../../shared/mobile'
 const props = defineProps({
   info: Object,
   phone: Boolean,
@@ -10,7 +10,7 @@ const props = defineProps({
   waiting: Boolean,
   problem: String,
 })
-const emit = defineEmits(['manual', 'bind', 'quick', 'coach', 'save', 'refresh'])
+const emit = defineEmits(['manual', 'bind', 'quick', 'coach', 'save'])
 const pane = ref(''),
   gym = ref('新馆'),
   pick = ref(null),
@@ -26,6 +26,7 @@ const actions = [
   ['我的', 'UserRound'],
 ]
 const labels = ['周二至周五', '周末上午', '周末下午', '时间灵活']
+const counts = computed(() => lessonCounts(props.info.lessons))
 const days = computed(() =>
   Array.from({ length: 7 }, (_, i) => {
     const ms = Date.parse(props.info.today) + i * 86400000
@@ -170,13 +171,11 @@ function dial(v) {
         </view>
       </view>
       <view v-else class="muted">暂未上架课程卡</view>
-      <view class="d-title"
-        ><text>一周课表</text
-        ><view @click="emit('refresh')"><image class="reload" src="/static/RefreshCw.svg" />刷新</view></view
-      >
+      <view class="d-title"><text>一周课表</text><view>下拉更新</view></view>
       <view class="dates">
         <view v-for="v in days" :key="v.key" :class="{ on: v.key === day }" @click="day = v.key"
-          >{{ v.w }}<text>{{ v.n }}</text></view
+          >{{ v.w }}<text>{{ v.n }}</text
+          ><text class="day-count">{{ counts[v.key] ? counts[v.key] + '节' : '—' }}</text></view
         >
       </view>
       <view v-if="!list.length" class="vacant" @click="showNext">
@@ -306,7 +305,7 @@ function dial(v) {
             <view class="strong">{{ ready ? '学员账号已登录' : staff ? '学员端' : '登录进化空间' }}</view>
             {{
               preview
-                ? '请输入馆长提供的测试手机号，系统会识别教练或学员。其他号码可继续浏览课表和登记体验。'
+                ? '输入后台登记的教练本人或监护人手机号即可登录。其他号码可继续浏览课表和登记体验。'
                 : ready
                   ? '暂未关联孩子，可以先预约体验课。如果已有课卡，请确认馆内登记的监护人手机号，再重新登录。'
                   : '已登记的教练自动进入工作台，其他用户进入学员端。家长用馆内登记的手机号即可查看孩子的课卡。'
@@ -316,7 +315,7 @@ function dial(v) {
             >查看我的体验<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true"
           /></view>
           <view v-if="preview" class="trial" @click="emit('manual')">{{
-            ready || staff ? '切换测试手机号' : '手机号登录'
+            ready || staff ? '切换手机号' : '手机号登录'
           }}</view>
           <button
             v-else-if="phone && !staff"

@@ -2,6 +2,15 @@ import { ref, computed, onMounted, onUnmounted } from 'vue'
 export const ms = (t) => +new Date(t)
 const local = (t) => new Date(ms(t) + 28800000).toISOString()
 export const date = (t) => local(t).slice(0, 10)
+export function lessonCounts(lessons) {
+  const counts = {}
+  for (const item of lessons) {
+    if (item.state === 'stopped') continue
+    const key = date(item.starts)
+    counts[key] = (counts[key] || 0) + 1
+  }
+  return counts
+}
 export const hm = (t) => local(t).slice(11, 16)
 export const stamp = (t) => local(t).slice(5, 16).replace('T', ' ')
 export const slots = (l) => hm(l.starts) + ' – ' + hm(ms(l.starts) + l.duration * 60000)
@@ -163,6 +172,7 @@ export function useMobile(role) {
       testing =
         !demo &&
         config.cloudLogin &&
+        config.preview === true &&
         import.meta.env.VITE_UNIFIED === 'true' &&
         uni.getAccountInfoSync().miniProgram.envVersion !== 'release'
       // #endif
@@ -212,7 +222,7 @@ export function useMobile(role) {
       if (login.guestToken) {
         if (enteredNumber && !studentReady.value) {
           previewNumber = ''
-          toast('非测试号码，已进入访客模式')
+          toast('号码未登记，已进入访客模式')
         }
         if ((grant || enteredNumber) && studentReady.value) toast('已登录学员端，可预约体验课')
         token = login.guestToken
@@ -237,13 +247,15 @@ export function useMobile(role) {
       authenticating = false
     }
   }
+  let refreshing = false
   function resume() {
     timer = setInterval(() => {
-      if (!busy.value && !panel.value)
+      if (!busy.value && !panel.value && !refreshing)
         load().catch((e) => {
           if (e.message === '登录已过期') {
             clearInterval(timer)
             s.value = null
+            token = previewNumber = ''
           }
           error.value = e.message
         })
@@ -276,13 +288,34 @@ export function useMobile(role) {
     tab.value = t
     uni.pageScrollTo({ scrollTop: 0, duration: 0 })
   }
-  async function reload() {
+  async function reload(guest) {
+    if (refreshing || disposed || busy.value || authenticating) return
+    refreshing = true
     try {
-      await load()
-      toast('已刷新')
+      if (unbound.value && guest) await guest()
+      else if (!token) await boot()
+      else await load()
     } catch (e) {
+      if (e.message === '登录已过期') {
+        clearInterval(timer)
+        s.value = null
+        token = ''
+        previewNumber = ''
+      }
       error.value = e.message
+    } finally {
+      refreshing = false
     }
+  }
+  async function pull(guest) {
+    try {
+      await reload(guest)
+    } finally {
+      uni.stopPullDownRefresh()
+    }
+  }
+  function foreground(guest) {
+    if (token && !panel.value) return reload(guest)
   }
   function bind() {
     uni.showModal({
@@ -345,6 +378,8 @@ export function useMobile(role) {
     kid,
     boot,
     reload,
+    pull,
+    foreground,
     load,
     clock,
     bind,

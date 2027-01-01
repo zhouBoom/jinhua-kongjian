@@ -1,8 +1,21 @@
 <script setup>
 import Discover from '../../components/Discover.vue'
-import { onLoad, onShareAppMessage, onShareTimeline } from '@dcloudio/uni-app'
+import { onPullDownRefresh, onShow, onLoad, onShareAppMessage, onShareTimeline } from '@dcloudio/uni-app'
 import { ref, computed, watch } from 'vue'
-import { useMobile, date, hm, ms, stamp, left, pic, slots, sub, toast, ask } from '../../../../shared/mobile'
+import {
+  lessonCounts,
+  useMobile,
+  date,
+  hm,
+  ms,
+  stamp,
+  left,
+  pic,
+  slots,
+  sub,
+  toast,
+  ask,
+} from '../../../../shared/mobile'
 const {
   s,
   error,
@@ -17,6 +30,8 @@ const {
   kid,
   boot,
   load,
+  pull,
+  foreground,
   reload,
   bind,
   clock,
@@ -164,24 +179,31 @@ const club = ref('两馆'),
   issue = ref(''),
   appeal = ref(null)
 watch(
-  () => s.value?.user?.preview,
+  () => s.value?.user?.preview || preview.value,
   (testing) => {
     match.value = !testing
   },
   { immediate: true },
 )
+const fits = (l) =>
+  l.level === who.value.level && l.duration === 60 && l.state === 'open' && ms(l.starts) > ms(s.value.now)
+const sameClub = (l) => club.value === '两馆' || club.value === l.gym
+const visible = (l) => (match.value ? fits(l) : l.state !== 'stopped')
+const timetable = computed(() => lessons.value.filter((l) => sameClub(l) && visible(l)))
+const counts = computed(() => lessonCounts(timetable.value))
 const hiddenCount = computed(() =>
   match.value
     ? lessons.value.filter(
-        (x) =>
-          date(x.starts) === day.value &&
-          (club.value === '两馆' || club.value === x.gym) &&
-          !fits(x) &&
-          ['open', 'view'].includes(x.state) &&
-          ms(x.starts) > ms(s.value.now),
+        (l) => date(l.starts) === day.value && sameClub(l) && !fits(l) && l.state !== 'stopped',
       ).length
     : 0,
 )
+const phase = (l) => {
+  if (l.state === 'stopped') return '停课'
+  if (l.state === 'closed' || ms(l.starts) + l.duration * 60000 <= ms(s.value.now)) return '已结束'
+  if (ms(l.starts) <= ms(s.value.now)) return '上课中'
+  return ''
+}
 const lesson = (id) => lessons.value.find((x) => x.id === id)
 const active = computed(() =>
   s.value.bookings
@@ -190,18 +212,17 @@ const active = computed(() =>
     .filter(Boolean)
     .sort((x, y) => ms(x.starts) - ms(y.starts)),
 )
+const upcoming = computed(() => active.value.find((l) => !phase(l)))
 const previous = computed(() => s.value.bookings.filter((b) => b.state !== 'booked' && lesson(b.lid)))
 const queue = computed(() => s.value.queue.map((v) => lesson(v.lid)).filter(Boolean))
 const own = (l) => s.value.bookings.find((b) => b.lid === l.id && b.state === 'booked')
 const wait = (l) => s.value.queue.find((q) => q.lid === l.id)
-const fits = (l) =>
-  l.level === who.value.level && l.duration === 60 && l.state === 'open' && ms(l.starts) > ms(s.value.now)
 const list = computed(() =>
   tab.value === 2
     ? [...active.value, ...queue.value]
     : tab.value === 0
-      ? active.value.length
-        ? active.value.slice(0, 1)
+      ? upcoming.value
+        ? [upcoming.value]
         : lessons.value
             .filter(fits)
             .sort(
@@ -211,32 +232,14 @@ const list = computed(() =>
                 Number(a.gym === '老馆') - Number(b.gym === '老馆'),
             )
             .slice(0, 3)
-      : lessons.value.filter(
-          (x) =>
-            date(x.starts) === day.value &&
-            (club.value === '两馆' || x.gym === club.value) &&
-            (!match.value || fits(x)),
-        ),
+      : timetable.value.filter((x) => date(x.starts) === day.value),
 )
 const otherClub = computed(
   () =>
     club.value !== '两馆' &&
-    lessons.value.some(
-      (l) => date(l.starts) === day.value && l.gym !== club.value && (!match.value || fits(l)),
-    ),
+    lessons.value.some((l) => date(l.starts) === day.value && !sameClub(l) && visible(l)),
 )
-const nextDate = computed(() =>
-  dates.value.find(
-    (d) =>
-      d.day > day.value &&
-      lessons.value.some(
-        (l) =>
-          date(l.starts) === d.day &&
-          (club.value === '两馆' || l.gym === club.value) &&
-          (match.value ? fits(l) : ['view', 'open'].includes(l.state)),
-      ),
-  ),
-)
+const nextDate = computed(() => dates.value.find((d) => d.day > day.value && counts.value[d.day]))
 const emptyHint = computed(() =>
   new Date(day.value).getUTCDay() === 1
     ? '周一休馆'
@@ -248,7 +251,7 @@ const emptyHint = computed(() =>
 )
 function reason(l) {
   if (l.state === 'stopped') return '这节课已停课。'
-  if (l.state !== 'open' || ms(l.starts) <= ms(s.value.now)) return '已过开课时间，请选择其他班次。'
+  if (phase(l)) return '本节课' + phase(l) + '，请选择未开课的班次。'
   if (l.level !== who.value.level)
     return '孩子当前是' + who.value.level + '班，不能直接预约' + l.level + '班。'
   return '此班次为 ' + l.duration + ' 分钟，当前课卡限约 60 分钟班次。'
@@ -377,6 +380,8 @@ function moving() {
 const info = ref(null),
   waiting = ref(false),
   problem = ref('')
+onPullDownRefresh(() => pull(refreshGuest))
+onShow(() => foreground(refreshGuest))
 let requestSeq = 0
 async function refreshGuest(change) {
   if (waiting.value) return
@@ -386,6 +391,7 @@ async function refreshGuest(change) {
   try {
     const data = change ? await call('visit', change) : await call('discover')
     if (turn !== requestSeq) return
+    error.value = ''
     info.value = data
     if (change?.cancel) toast('已取消')
   } catch (e) {
@@ -436,7 +442,6 @@ async function withdrawVisit() {
       @quick="quickLogin"
       @bind="bind"
       @coach="enterCoach"
-      @refresh="refreshGuest()"
       @save="refreshGuest"
     />
     <view
@@ -450,7 +455,7 @@ async function withdrawVisit() {
           ><view class="title bold">手机号登录</view
           ><view class="tap link" @click="chooseNumber = false">关闭</view></view
         >
-        <view class="sub">请输入馆长提供的测试手机号，无需验证码。</view>
+        <view class="sub">输入后台登记的教练本人或监护人手机号，无需验证码。</view>
         <input
           class="login-number"
           type="number"
@@ -464,7 +469,7 @@ async function withdrawVisit() {
         <view v-if="numberError" class="number-error">{{ numberError }}</view>
         <view class="button" @click="enterNumber">进入进化空间</view>
         <view class="sub" style="margin-top: 12px; text-align: center"
-          >仅指定号码可进入测试账号，其他号码以访客身份浏览</view
+          >未登记的号码只能浏览课表和登记体验</view
         >
       </view>
     </view>
@@ -473,9 +478,9 @@ async function withdrawVisit() {
       ><view v-if="s || unified" class="flex"
         ><text v-if="preview" class="link" @click="switchNumber">切换号码</text>
         <text v-if="unified && coachAccess" class="link" @click="enterCoach">教练工作台</text
-        ><text v-if="s && s.demo" class="time" @click="clock">模拟 {{ hm(s.now) }}</text
-        ><image v-if="s" class="ic tap" src="/static/RefreshCw.svg" @click="reload" /></view
-    ></view>
+        ><text v-if="s && s.demo" class="time" @click="clock">模拟 {{ hm(s.now) }}</text></view
+      ></view
+    >
     <view v-if="!s && !info && !error" class="card">
       <image
         src="/static/parkour-cover.jpg"
@@ -551,7 +556,7 @@ async function withdrawVisit() {
           ></view
         >
         <view class="heading line"
-          >{{ active.length ? '下一节课' : '近期可以约'
+          >{{ upcoming ? '下一节课' : '近期可以约'
           }}<view class="link" @click="go(1)"
             >全部课程<image class="chevron" src="/static/ChevronRight.svg" aria-hidden="true" /></view
         ></view>
@@ -569,7 +574,8 @@ async function withdrawVisit() {
             class="day"
             :class="{ selected: d.day === day }"
             @click="day = d.day"
-            >周{{ d.w }}<text class="num">{{ d.n }}</text></view
+            >周{{ d.w }}<text class="num">{{ d.n }}</text
+            ><text class="day-count">{{ counts[d.day] ? counts[d.day] + '节' : '—' }}</text></view
           ></view
         >
         <view class="flex"
@@ -587,8 +593,7 @@ async function withdrawVisit() {
           ></view
         >
         <view v-if="hiddenCount" class="tip line" @click="match = false"
-          >另有 {{ hiddenCount }} 节{{ s.user.preview ? '其他等级或仅供浏览的课' : '其他等级或时长的课'
-          }}<text class="link">查看全部</text></view
+          >另有 {{ hiddenCount }} 节课不符合当前筛选<text class="link">查看全部</text></view
         >
         <view v-if="move" class="tip line"
           >选择新场次，原预约暂时保留 <text class="link" @click="move = null">退出改约</text></view
@@ -606,15 +611,7 @@ async function withdrawVisit() {
                 >{{ x.level }}班 <text class="sub"> / {{ x.topic }}</text></view
               ><view class="sub">{{ sub(x) }}</view></view
             ><view class="pill" :class="{ amber: !left(x) }">{{
-              own(x)
-                ? '已约'
-                : wait(x)
-                  ? '候补中'
-                  : x.state === 'stopped'
-                    ? '停课'
-                    : left(x)
-                      ? '余 ' + left(x) + ' 位'
-                      : '满员'
+              phase(x) || (own(x) ? '已约' : wait(x) ? '候补中' : left(x) ? '余 ' + left(x) + ' 位' : '满员')
             }}</view></view
           >
           <view class="rule" /><view class="line"
@@ -805,9 +802,6 @@ async function withdrawVisit() {
                 >{{ hm(wait(l).until_at) }} 前确认补位</view
               ><view v-else class="tip">正在候补，暂不占用次数。收到邀请后 15 分钟内确认。</view
               ><view class="button ghost" @click="submit('leave')">退出候补</view></template
-            >
-            <view v-else-if="l.state === 'view'" class="tip"
-              >这是公开课表。测试账号只可预约指定测试班次。</view
             >
             <view v-else-if="!fits(l)" class="tip">{{ reason(l) }}</view>
             <template v-else-if="bookingLimit(l)">

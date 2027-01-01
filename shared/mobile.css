@@ -341,6 +341,12 @@ textarea {
   padding: 7px 0;
   flex: 1;
 }
+.day .day-count {
+  display: block;
+  font-size: 10px;
+  font-weight: 500;
+  color: inherit;
+}
 .metric .num {
   color: #112f34;
 }

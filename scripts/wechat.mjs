@@ -12,7 +12,10 @@ try {
   writeFileSync(dir + '/pages/coach/index.vue', coach)
   cpSync('coach/src/static/jump.svg', dir + '/static/coach.svg')
   const pages = JSON.parse(read(dir + '/pages.json'))
-  pages.pages.push({ path: 'pages/coach/index', style: { navigationBarTitleText: '进化空间' } })
+  pages.pages.push({
+    path: 'pages/coach/index',
+    style: JSON.parse(read('coach/src/pages.json')).pages[0].style,
+  })
   writeFileSync(dir + '/pages.json', JSON.stringify(pages))
   const manifest = JSON.parse(read(dir + '/manifest.json'))
   const { WX_APPID, VITE_WX_ENV, VITE_WX_SERVICE, VITE_API_URL } = process.env
@@ -32,6 +35,10 @@ try {
     stdio: 'inherit',
   })
   const pagesBuilt = JSON.parse(read(output + '/app.json')).pages
+  for (const page of pagesBuilt) {
+    if (!JSON.parse(read(output + '/' + page + '.json')).enablePullDownRefresh)
+      throw Error(page + ' 未启用下拉刷新')
+  }
   if (pagesBuilt.join(',') !== 'pages/home/index,pages/coach/index') throw Error('微信双入口未生成')
 } finally {
   rmSync(dir, { recursive: true, force: true })
